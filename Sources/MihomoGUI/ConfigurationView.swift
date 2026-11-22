@@ -189,12 +189,13 @@ struct ConfigurationView: View {
         let commonPaths = Set(Self.commonGeneralPaths)
         let rest = leaves.filter { !commonPaths.contains($0.path) }
         return VStack(alignment: .leading, spacing: 12) {
-            Text("常用").font(.headline)
-            NativeFieldsView(fields: common, value: root)
+            if !common.isEmpty {
+                Text("常用").font(.headline)
+                NativeFieldsView(fields: common, value: root)
+            }
             if !rest.isEmpty {
-                DisclosureGroup("更多全局字段") {
-                    NativeFieldsView(fields: rest, value: root).padding(.vertical, 6)
-                }
+                Text("全局字段").font(.headline)
+                NativeFieldsView(fields: rest, value: root)
             }
         }
     }
@@ -410,7 +411,8 @@ private struct NativeObjectView: View {
         VStack(alignment: .leading, spacing: 8) {
             if case .object = value {
                 NativeFieldsView(fields: fields, value: $value)
-                DisclosureGroup("其他字段") { ExtraFieldsView(value: $value, known: knownPaths(fields)) }
+                Text("其他字段").font(.headline)
+                ExtraFieldsView(value: $value, known: knownPaths(fields))
             } else { GenericValueEditor(value: $value) }
         }
     }
