@@ -141,7 +141,7 @@ struct NativeRuleEditorSheet: View {
             }
         }
         .padding(16)
-        .frame(width: editorSheetWidth, height: 420)
+        .frame(width: editorSheetWidth, height: editorSheetHeight)
         .environment(\.formHelpDocument, "rules/index.md")
         .onChange(of: kind.value) { changed in
             if changed == .network { value.value = "tcp" }

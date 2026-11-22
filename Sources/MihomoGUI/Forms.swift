@@ -14,8 +14,9 @@ func formRow<Content: View>(_ title: String, help: String = "", labelWidth: CGFl
     }.padding(.vertical, 3)
 }
 
-let editorSheetWidth: CGFloat = 600
-let editorLabelWidth: CGFloat = 160
+let editorSheetWidth: CGFloat = 760
+let editorSheetHeight: CGFloat = 560
+let editorLabelWidth: CGFloat = 180
 
 private struct FormHelpDocumentKey: EnvironmentKey { static let defaultValue = "" }
 extension EnvironmentValues {

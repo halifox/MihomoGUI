@@ -357,7 +357,7 @@ private struct CreateEntrySheet<Content: View>: View {
         }
         .padding(16)
         .controlSize(.regular)
-        .frame(width: editorSheetWidth, height: 360)
+        .frame(width: editorSheetWidth, height: editorSheetHeight)
     }
 }
 

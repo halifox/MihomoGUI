@@ -154,7 +154,7 @@ struct NativeCollectionEditorSheet: View {
         }
         .padding(16)
         .controlSize(.regular)
-        .frame(width: editorSheetWidth, height: 360)
+        .frame(width: editorSheetWidth, height: editorSheetHeight)
         .onPreferenceChange(InvalidMapPreference.self) { invalidMap.value = $0 }
         .environment(\.formHelpDocument, helpDocument)
         .onChange(of: type.value) { _ in handleTypeChange() }
