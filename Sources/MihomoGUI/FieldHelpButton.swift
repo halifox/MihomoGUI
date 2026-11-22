@@ -34,8 +34,7 @@ struct FieldHelpButton: View {
             Image(systemName: "questionmark.circle").font(.system(size: 12)).foregroundStyle(.secondary)
         }.buttonStyle(.borderless).help("查看说明").accessibilityLabel(key + " 帮助")
             .popover(isPresented: presented.binding, arrowEdge: .top) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(key).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                Group {
                     if explanation.count > 260 {
                         ScrollView { Text(LocalizedStringKey(explanation)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 200)
                     } else { Text(LocalizedStringKey(explanation)).fixedSize(horizontal: false, vertical: true) }

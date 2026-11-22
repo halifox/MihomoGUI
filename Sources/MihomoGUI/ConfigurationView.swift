@@ -126,11 +126,7 @@ struct ConfigurationView: View {
                 .padding(8)
                 .accessibilityLabel("mihomo YAML 配置")
         case .general:
-            detailScroll {
-                Text("可视化编辑会重新排版 YAML 并展开锚点，注释不会保留；直接编辑 YAML 后保存可保留原文格式。")
-                    .font(.caption).foregroundStyle(.secondary)
-                generalFields
-            }
+            detailScroll { generalFields }
         case .dns, .tun, .sniffer, .profile, .tls, .cors, .geox, .ntp, .experimental, .iptables, .tuicServer, .clashForAndroid:
             detailScroll {
                 if let group = groupField(for: model.sidebarItem) {
@@ -204,16 +200,7 @@ struct ConfigurationView: View {
         let common = Self.commonGeneralPaths.compactMap { path in leaves.first { $0.path == path } }
         let commonPaths = Set(Self.commonGeneralPaths)
         let rest = leaves.filter { !commonPaths.contains($0.path) }
-        return VStack(alignment: .leading, spacing: 12) {
-            if !common.isEmpty {
-                Text("常用").font(.headline)
-                NativeFieldsView(fields: common, value: root)
-            }
-            if !rest.isEmpty {
-                Text("全局字段").font(.headline)
-                NativeFieldsView(fields: rest, value: root)
-            }
-        }
+        return NativeFieldsView(fields: common + rest, value: root)
     }
 
     private var root: Binding<ConfigValue> {
@@ -329,9 +316,11 @@ private struct NestedConfigGroup: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title)
                             .foregroundStyle(.primary)
-                        Text(field.path)
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                        if title != field.path {
+                            Text(field.path)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -479,7 +468,6 @@ private struct NativeObjectView: View {
             if case .object = value {
                 NativeFieldsView(fields: fields, value: $value)
                 if showAdditionalKeys {
-                    Text("类型特有字段").font(.headline)
                     ExtraFieldsView(value: $value, known: knownPaths(fields))
                 }
             } else { GenericValueEditor(value: $value) }
@@ -613,7 +601,6 @@ private struct NativeListenersView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("公共字段专用编辑；其余类型特有键可在条目内补充。").font(.caption).foregroundStyle(.secondary)
             if case .array = value {
                 ForEach(rows.indices, id: \.self) { index in
                     DisclosureGroup(rows[index].object["name"]?.text ?? "入站 \(index + 1)") {
@@ -716,7 +703,6 @@ private struct NativeSubRulesView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("命名子规则集，供 rules 中的 SUB-RULE 引用。").font(.caption).foregroundStyle(.secondary)
             if case .object = value {
                 ForEach(names, id: \.self) { name in
                     DisclosureGroup(name) {
@@ -771,7 +757,6 @@ private struct NativeRulesView: View {
     private let types = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "DOMAIN-REGEX", "IP-CIDR", "IP-CIDR6", "GEOIP", "GEOSITE", "IP-ASN", "PROCESS-NAME", "PROCESS-PATH", "DST-PORT", "SRC-IP-CIDR", "NETWORK", "RULE-SET", "AND", "OR", "NOT", "SUB-RULE", "MATCH"]
     var body: some View {
         let content = VStack(alignment: .leading, spacing: 8) {
-            Text("按顺序匹配；可以直接编辑完整规则，复杂逻辑保持原生语法。").font(.caption).foregroundStyle(.secondary)
             ForEach(value.array.indices, id: \.self) { index in
                 HStack {
                     TextField("原生规则", text: Binding(get: { value.array.indices.contains(index) ? value.array[index].text : "" }, set: {

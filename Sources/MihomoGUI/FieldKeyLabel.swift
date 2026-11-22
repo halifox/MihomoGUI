@@ -15,20 +15,25 @@ struct FieldKeyLabel: View {
     @Environment(\.formHelpDocument) private var context
     var displayTitle: String {
         guard translate else { return title }
+        let required = title.hasSuffix(" *")
+        let plainTitle = required ? String(title.dropLast(2)) : title
         let translated = configFieldTitle(key, document: context.isEmpty ? "general.md" : context)
-        return translated + (title.hasSuffix(" *") ? " *" : "")
+        let base = (translated == key && plainTitle != key && !plainTitle.isEmpty) ? plainTitle : translated
+        return base + (required ? " *" : "")
     }
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(displayTitle).textSelection(.enabled)
-                Text(key)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .textSelection(.enabled)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .accessibilityLabel("原生字段 " + key)
+                if !displayTitle.hasPrefix(key) {
+                    Text(key)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .accessibilityLabel("原生字段 " + key)
+                }
             }
             .help(key)
             FieldHelpButton(key: key, description: description, hint: hint, kind: kind)
