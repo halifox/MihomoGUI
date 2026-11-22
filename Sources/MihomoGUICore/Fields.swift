@@ -101,7 +101,9 @@ public struct DocumentSchemas: Codable {
 
 public let documentSchemas: DocumentSchemas = {
     // Reviewed field data is checked in; runtime never reads the documentation checkout.
-    try! JSONDecoder().decode(DocumentSchemas.self, from: Data(docSchemaJSON.utf8))
+    var schemas = try! JSONDecoder().decode(DocumentSchemas.self, from: Data(docSchemaJSON.utf8))
+    applySupplementalConfigurationFields(&schemas.configuration)
+    return schemas
 }()
 
 public func emptyValue(_ field: EditorField) -> ConfigValue {
@@ -133,6 +135,31 @@ public func validConfigPath(_ path: String) -> Bool {
 // Chinese labels follow the local Meta-Docs config descriptions. Unknown keys stay unchanged.
 private let configFieldTitles: [String: String] = [
     "profile": "缓存",
+    "ntp": "NTP",
+    "experimental": "实验选项",
+    "iptables": "iptables",
+    "tuic-server": "TUIC 服务端",
+    "clash-for-android": "Clash for Android",
+    "sub-rules": "子规则",
+    "tunnels": "隧道",
+    "inbound-tfo": "入站 TCP Fast Open",
+    "inbound-mptcp": "入站 MPTCP",
+    "global-client-fingerprint": "全局客户端指纹",
+    "geosite-matcher": "Geosite 匹配器",
+    "ss-config": "遗留 SS 配置",
+    "vmess-config": "遗留 VMess 配置",
+    "dns.ipv6-timeout": "AAAA 查询超时",
+    "dns.listen-routing-mark": "DNS 监听路由标记",
+    "dns.cache-max-size": "DNS 缓存上限",
+    "tun.dns-mode": "TUN DNS 模式",
+    "tun.loopback-address": "回环地址",
+    "tun.icmp-timeout": "ICMP 超时",
+    "tun.disable-icmp-forwarding": "禁用 ICMP 转发",
+    "tun.file-descriptor": "TUN 文件描述符",
+    "tun.recvmsgx": "recvmsgx",
+    "tun.sendmsgx": "sendmsgx",
+    "sniffer.sniffing": "旧版嗅探列表",
+    "sniffer.port-whitelist": "旧版端口白名单",
     "external-controller-cors": "API 跨域访问配置",
     "geox-url": "GEO 下载地址",
     "dns.fallback-filter": "后备 DNS 筛选",

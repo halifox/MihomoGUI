@@ -1,6 +1,6 @@
 # 字段文档来源
 
-字段结构、默认值与说明分别维护在 `DocSchemas.swift`、`Groups.swift`、`ProviderFields.swift`、`HelpDocs.swift`；不在运行时读取外部文档。2026-11-17 的来源快照和文件摘要见 [field-sources.json](field-sources.json)，覆盖上述定义引用的全部 43 份中文文档。
+字段结构、默认值与说明分别维护在 `DocSchemas.swift`、`Groups.swift`、`ProviderFields.swift`、`HelpDocs.swift`；v1.19.34 相对 RawConfig 的增补字段在 `SupplementalConfigFields.swift` 合并进运行时 schema。不在运行时读取外部文档。2026-11-17 的来源快照和文件摘要见 [field-sources.json](field-sources.json)，覆盖 DocSchemas / HelpDocs 引用的全部 43 份中文文档。
 
 文档来源为 [MetaCubeX/Meta-Docs 固定提交 0ec4dad4496d905b42db3794c49b2ce690a13a5b](https://github.com/MetaCubeX/Meta-Docs/tree/0ec4dad4496d905b42db3794c49b2ce690a13a5b/docs/config)。每份文件保留官方 Git blob SHA-1 与原始字节 SHA-256，避免以可移动的 main 分支作为唯一依据。
 

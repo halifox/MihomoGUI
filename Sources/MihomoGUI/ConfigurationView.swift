@@ -13,8 +13,13 @@ struct ConfigurationView: View {
         ("dns", .dns, "network"),
         ("tun", .tun, "network.badge.shield.half.filled"),
         ("sniffer", .sniffer, "magnifyingglass"),
+        ("ntp", .ntp, "clock"),
         ("profile", .profile, "internaldrive"),
         ("tls", .tls, "lock.shield"),
+        ("tuic-server", .tuicServer, "server.rack"),
+        ("experimental", .experimental, "flask"),
+        ("iptables", .iptables, "shield"),
+        ("clash-for-android", .clashForAndroid, "iphone"),
         ("external-controller-cors", .cors, "globe"),
         ("geox-url", .geox, "map")
     ]
@@ -22,7 +27,9 @@ struct ConfigurationView: View {
         ("proxies", .proxies, "代理", "link"),
         ("proxy-groups", .proxyGroups, "代理组", "rectangle.3.group"),
         ("proxy-providers", .proxyProviders, "代理集合", "square.stack.3d.up"),
-        ("rule-providers", .ruleProviders, "规则集合", "doc.badge.gearshape")
+        ("rule-providers", .ruleProviders, "规则集合", "doc.badge.gearshape"),
+        ("listeners", .listeners, "入站监听", "ear"),
+        ("tunnels", .tunnels, "隧道", "cable.connector")
     ]
 
     var body: some View {
@@ -43,7 +50,7 @@ struct ConfigurationView: View {
                             navRow(entry.item, title: entry.title, subtitle: entry.key, symbol: entry.symbol)
                         }
                         navRow(.rules, title: "路由规则", subtitle: "rules", symbol: "list.bullet.rectangle")
-                        navRow(.extra, title: "其他原生字段", subtitle: nil, symbol: "ellipsis.circle")
+                        navRow(.subRules, title: "子规则", subtitle: "sub-rules", symbol: "list.bullet.indent")
                     }
                     Section("原文") {
                         navRow(.yaml, title: "YAML", subtitle: nil, symbol: "doc.plaintext")
@@ -124,7 +131,7 @@ struct ConfigurationView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 generalFields
             }
-        case .dns, .tun, .sniffer, .profile, .tls, .cors, .geox:
+        case .dns, .tun, .sniffer, .profile, .tls, .cors, .geox, .ntp, .experimental, .iptables, .tuicServer, .clashForAndroid:
             detailScroll {
                 if let group = groupField(for: model.sidebarItem) {
                     detailHeading(groupNavTitle(group.path), key: group.path)
@@ -151,17 +158,26 @@ struct ConfigurationView: View {
                 detailHeading("规则集合", key: "rule-providers")
                 NativeCollectionView(key: "rule-providers", value: root, showsChrome: false)
             }
+        case .listeners:
+            detailScroll {
+                detailHeading("入站监听", key: "listeners")
+                NativeListenersView(value: listeners)
+            }
+        case .tunnels:
+            detailScroll {
+                detailHeading("隧道", key: "tunnels")
+                NativeTunnelsView(value: tunnels)
+            }
         case .rules:
             detailScroll {
                 detailHeading("路由规则", key: "rules")
                 if case .array = rules.wrappedValue { NativeRulesView(value: rules, showsChrome: false) }
                 else { GenericValueEditor(value: rules) }
             }
-        case .extra:
+        case .subRules:
             detailScroll {
-                detailHeading("其他原生字段", key: nil)
-                Text("未纳入表单的原生顶层字段；可按 YAML 键名添加。").font(.caption).foregroundStyle(.secondary)
-                ExtraFieldsView(value: root, known: knownRootPaths)
+                detailHeading("子规则", key: "sub-rules")
+                NativeSubRulesView(value: subRules)
             }
         }
     }
@@ -208,8 +224,14 @@ struct ConfigurationView: View {
     private var rules: Binding<ConfigValue> {
         Binding(get: { model.configuration["rules"] ?? .array([]) }, set: { model.setValue($0, at: "rules") })
     }
-    private var knownRootPaths: Set<String> {
-        knownPaths(documentSchemas.configuration).union(["proxies", "proxy-groups", "proxy-providers", "rule-providers", "rules"])
+    private var listeners: Binding<ConfigValue> {
+        Binding(get: { model.configuration["listeners"] ?? .array([]) }, set: { model.setValue($0, at: "listeners") })
+    }
+    private var tunnels: Binding<ConfigValue> {
+        Binding(get: { model.configuration["tunnels"] ?? .array([]) }, set: { model.setValue($0, at: "tunnels") })
+    }
+    private var subRules: Binding<ConfigValue> {
+        Binding(get: { model.configuration["sub-rules"] ?? .object([:]) }, set: { model.setValue($0, at: "sub-rules") })
     }
 
     private func groupField(for item: MihomoGUIModel.SidebarItem) -> EditorField? {
@@ -237,6 +259,10 @@ struct ConfigurationView: View {
         switch path {
         case "tls": return "TLS"
         case "profile": return "Profile"
+        case "ntp": return "NTP"
+        case "tuic-server": return "TUIC 服务端"
+        case "clash-for-android": return "Clash for Android"
+        case "listeners": return "入站监听"
         default: return configFieldTitle(path)
         }
     }
@@ -447,12 +473,15 @@ private struct NativeNamedEntry: View {
 private struct NativeObjectView: View {
     @Binding var value: ConfigValue
     let fields: [EditorField]
+    var showAdditionalKeys = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if case .object = value {
                 NativeFieldsView(fields: fields, value: $value)
-                Text("其他字段").font(.headline)
-                ExtraFieldsView(value: $value, known: knownPaths(fields))
+                if showAdditionalKeys {
+                    Text("类型特有字段").font(.headline)
+                    ExtraFieldsView(value: $value, known: knownPaths(fields))
+                }
             } else { GenericValueEditor(value: $value) }
         }
     }
@@ -576,6 +605,163 @@ struct GenericValueEditor: View {
     }
 }
 
+private struct NativeListenersView: View {
+    @Binding var value: ConfigValue
+    private var rows: [ConfigValue] {
+        if case .array(let items) = value { return items }
+        return []
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("公共字段专用编辑；其余类型特有键可在条目内补充。").font(.caption).foregroundStyle(.secondary)
+            if case .array = value {
+                ForEach(rows.indices, id: \.self) { index in
+                    DisclosureGroup(rows[index].object["name"]?.text ?? "入站 \(index + 1)") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            NativeObjectView(value: entry(index), fields: listenerCommonFields(), showAdditionalKeys: true)
+                            HStack {
+                                Button("上移") { move(index, -1) }.disabled(index == 0)
+                                Button("下移") { move(index, 1) }.disabled(index + 1 == rows.count)
+                                Spacer()
+                                DeleteButton(title: "删除", action: { remove(index) })
+                            }
+                        }.padding(.vertical, 8)
+                    }
+                }
+            } else {
+                GenericValueEditor(value: $value)
+            }
+            Button { add() } label: { Label("添加入站", systemImage: "plus") }
+        }
+    }
+    private func entry(_ index: Int) -> Binding<ConfigValue> {
+        Binding(get: { rows.indices.contains(index) ? rows[index] : .object([:]) }, set: {
+            var items = rows; guard items.indices.contains(index) else { return }; items[index] = $0; value = .array(items)
+        })
+    }
+    private func move(_ index: Int, _ offset: Int) {
+        var items = rows; items.swapAt(index, index + offset); value = .array(items)
+    }
+    private func remove(_ index: Int) {
+        var items = rows; items.remove(at: index); value = .array(items)
+    }
+    private func add() {
+        var items = rows
+        var number = 1
+        let names = Set(items.compactMap { $0.object["name"]?.text })
+        while names.contains("listener\(number)") { number += 1 }
+        items.append(.object([
+            "name": .string("listener\(number)"),
+            "type": .string("mixed"),
+            "port": .integer(7890 + number)
+        ]))
+        value = .array(items)
+    }
+}
+
+private struct NativeTunnelsView: View {
+    @Binding var value: ConfigValue
+    private var rows: [ConfigValue] {
+        if case .array(let items) = value { return items }
+        return []
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if case .array = value {
+                ForEach(rows.indices, id: \.self) { index in
+                    DisclosureGroup(rows[index].object["address"]?.text ?? "隧道 \(index + 1)") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            NativeObjectView(value: entry(index), fields: tunnelEditorFields())
+                            HStack {
+                                Button("上移") { move(index, -1) }.disabled(index == 0)
+                                Button("下移") { move(index, 1) }.disabled(index + 1 == rows.count)
+                                Spacer()
+                                DeleteButton(title: "删除", action: { remove(index) })
+                            }
+                        }.padding(.vertical, 8)
+                    }
+                }
+            } else {
+                GenericValueEditor(value: $value)
+            }
+            Button { add() } label: { Label("添加隧道", systemImage: "plus") }
+        }
+    }
+    private func entry(_ index: Int) -> Binding<ConfigValue> {
+        Binding(get: { rows.indices.contains(index) ? rows[index] : .object([:]) }, set: {
+            var items = rows; guard items.indices.contains(index) else { return }; items[index] = $0; value = .array(items)
+        })
+    }
+    private func move(_ index: Int, _ offset: Int) {
+        var items = rows; items.swapAt(index, index + offset); value = .array(items)
+    }
+    private func remove(_ index: Int) {
+        var items = rows; items.remove(at: index); value = .array(items)
+    }
+    private func add() {
+        value = .array(rows + [.object([
+            "network": .array([.string("tcp")]),
+            "address": .string("127.0.0.1:6553"),
+            "target": .string("127.0.0.1:80")
+        ])])
+    }
+}
+
+private struct NativeSubRulesView: View {
+    @Binding var value: ConfigValue
+    @StateObject private var newName = ViewState("")
+    private var names: [String] {
+        if case .object(let object) = value { return object.keys.sorted() }
+        return []
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("命名子规则集，供 rules 中的 SUB-RULE 引用。").font(.caption).foregroundStyle(.secondary)
+            if case .object = value {
+                ForEach(names, id: \.self) { name in
+                    DisclosureGroup(name) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            NativeRulesView(value: binding(name), showsChrome: false)
+                            DeleteButton(title: "删除子规则集", action: { remove(name) })
+                        }.padding(.vertical, 8)
+                    }
+                }
+            } else {
+                GenericValueEditor(value: $value)
+            }
+            HStack {
+                TextField("子规则名称", text: newName.binding)
+                Button("添加") { add() }
+                    .disabled(newName.value.isEmpty || names.contains(newName.value))
+            }
+        }
+    }
+    private func binding(_ name: String) -> Binding<ConfigValue> {
+        Binding(get: {
+            if case .object(let object) = value { return object[name] ?? .array([]) }
+            return .array([])
+        }, set: {
+            var object = value.object
+            object[name] = $0
+            value = .object(object)
+        })
+    }
+    private func remove(_ name: String) {
+        var object = value.object
+        object.removeValue(forKey: name)
+        value = .object(object)
+    }
+    private func add() {
+        let name = newName.value
+        guard !name.isEmpty else { return }
+        var object = value.object
+        guard object[name] == nil else { return }
+        object[name] = .array([])
+        value = .object(object)
+        newName.value = ""
+    }
+}
+
 private struct NativeRulesView: View {
     @Binding var value: ConfigValue
     var showsChrome = true
@@ -601,7 +787,8 @@ private struct NativeRulesView: View {
             if type.value != "MATCH" {
                 VisualValue(field: EditorField("value", kind: type.value == "RULE-SET" ? "rule-provider" : "string"), value: Binding(get: { .string(condition.value) }, set: { condition.value = $0.text }), compact: true)
             }
-            VisualValue(field: EditorField("target", kind: "target"), value: Binding(get: { .string(target.value) }, set: { target.value = $0.text }), compact: true)
+            VisualValue(field: EditorField("target", kind: type.value == "SUB-RULE" ? "sub-rule" : "target"),
+                        value: Binding(get: { .string(target.value) }, set: { target.value = $0.text }), compact: true)
             Button("添加规则") {
                 let rule = type.value == "MATCH" ? "MATCH," + target.value : type.value + "," + condition.value + "," + target.value
                 value = .array(value.array + [.string(rule)])

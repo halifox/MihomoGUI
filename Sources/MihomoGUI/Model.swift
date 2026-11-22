@@ -7,7 +7,9 @@ import MihomoGUICore
 final class MihomoGUIModel: ObservableObject {
     enum Tab: String { case visual, yaml }
     enum SidebarItem: String, Hashable, CaseIterable {
-        case general, dns, tun, sniffer, profile, tls, cors, geox, proxies, proxyGroups, proxyProviders, ruleProviders, rules, extra, yaml
+        case general, dns, tun, sniffer, profile, tls, cors, geox
+        case ntp, experimental, iptables, tuicServer, clashForAndroid
+        case proxies, proxyGroups, proxyProviders, ruleProviders, rules, listeners, subRules, tunnels, yaml
     }
     @Published private(set) var tab = Tab.visual
     @Published var sidebarItem = SidebarItem.general
@@ -32,7 +34,8 @@ final class MihomoGUIModel: ObservableObject {
         let groups = (configuration["proxy-groups"]?.array ?? []).compactMap { $0.object["name"]?.text }
         return ["target": Array(Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"] + proxies + groups)).sorted(),
                 "provider": (configuration["proxy-providers"]?.object.keys.map { $0 } ?? []).sorted(),
-                "rule-provider": (configuration["rule-providers"]?.object.keys.map { $0 } ?? []).sorted()]
+                "rule-provider": (configuration["rule-providers"]?.object.keys.map { $0 } ?? []).sorted(),
+                "sub-rule": (configuration["sub-rules"]?.object.keys.map { $0 } ?? []).sorted()]
     }
 
     init(fileURL: URL? = nil) {

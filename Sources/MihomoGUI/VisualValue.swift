@@ -35,7 +35,7 @@ struct VisualValue: View {
                 if !value.text.isEmpty, !(field.choices ?? []).contains(value.text) { Text(optionLabel(value.text)).tag(value.text) }
                 ForEach(field.choices ?? [], id: \.self) { Text(optionLabel($0)).tag($0) }
             }.labelsHidden())
-        case "target", "provider", "rule-provider":
+        case "target", "provider", "rule-provider", "sub-rule":
             return AnyView(HStack {
                 TextField(field.title, text: text).textFieldStyle(.roundedBorder)
                 Menu {
