@@ -149,6 +149,10 @@ func optionLabel(_ value: String) -> String {
         "OR": "逻辑或",
         "NOT": "逻辑非",
         "SUB-RULE": "子规则",
+        "MATCH": "最终匹配",
+        "PASS": "放行",
+        "COMPATIBLE": "兼容",
+        "GLOBAL": "全局",
     ]
     guard let label = labels[value] else { return value }
     return "\(label)（\(value)）"

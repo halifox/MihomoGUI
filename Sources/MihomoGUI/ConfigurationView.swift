@@ -77,7 +77,6 @@ struct ConfigurationView: View {
                 Button { Task { await model.save() } } label: {
                     Label("保存", systemImage: "square.and.arrow.down")
                 }.keyboardShortcut("s")
-                Divider()
                 Button { Task { await model.checkConfiguration() } } label: {
                     Label("校验", systemImage: "checkmark.circle")
                 }
@@ -255,12 +254,6 @@ struct ConfigurationView: View {
     }
 }
 
-func knownPaths(_ fields: [EditorField]) -> Set<String> {
-    Set(fields.flatMap { field -> [String] in
-        field.kind == "group" ? Array(knownPaths(field.children ?? [])) : [field.path]
-    })
-}
-
 private let nestedFieldIndent: CGFloat = 20
 
 struct NativeFieldsView: View {
@@ -279,7 +272,7 @@ struct NativeFieldsView: View {
                         var object = value.object
                         setTypedPath(original.path, value: $0, in: &object)
                         value = .object(object)
-                    }), compact: true, inputEnabled: original.unavailableReason == nil)
+                    }), compact: true, labelWidth: editorLabelWidth, inputEnabled: original.unavailableReason == nil)
                         .padding(.leading, CGFloat(depth) * nestedFieldIndent)
                         .environment(\.formHelpDocument, original.document ?? "general.md")
                 }
@@ -339,10 +332,40 @@ private struct NestedConfigGroup: View {
     }
 }
 
+private struct CreateEntrySheet<Content: View>: View {
+    let title: String
+    var confirmTitle = "保存"
+    let canConfirm: Bool
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.title2.bold())
+            ScrollView {
+                content().frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Spacer()
+                Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
+                Button(confirmTitle, action: onConfirm)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canConfirm)
+            }
+        }
+        .padding(16)
+        .controlSize(.regular)
+        .frame(width: editorSheetWidth, height: 360)
+    }
+}
+
 struct NativeCollectionView: View {
     let key: String
     @Binding var value: ConfigValue
     var showsChrome = true
+    @StateObject private var creating = ViewState(false)
     private var named: Bool { key.hasSuffix("providers") }
     private var collection: ConfigValue { value.object[key] ?? (named ? .object([:]) : .array([])) }
     private var validShape: Bool {
@@ -352,6 +375,18 @@ struct NativeCollectionView: View {
     }
     private var title: String {
         ["proxies": "代理 · proxies", "proxy-groups": "代理组 · proxy-groups", "proxy-providers": "代理集合 · proxy-providers", "rule-providers": "规则集合 · rule-providers"][key] ?? key
+    }
+    private var editorKind: NativeCollectionEditorSheet.Kind {
+        switch key {
+        case "proxies": return .proxies
+        case "proxy-groups": return .proxyGroups
+        case "proxy-providers": return .proxyProviders
+        default: return .ruleProviders
+        }
+    }
+    private var existingNames: Set<String> {
+        if named { return Set(collection.object.keys) }
+        return Set(collection.array.compactMap { $0.object["name"]?.text })
     }
     var body: some View {
         let content = VStack(alignment: .leading, spacing: 10) {
@@ -375,25 +410,45 @@ struct NativeCollectionView: View {
                     }
                 }
             }
-            Button { add() } label: { Label("添加", systemImage: "plus") }
+            Button { creating.value = true } label: { Label("新建", systemImage: "plus") }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(showsChrome ? 6 : 0)
 
-        if showsChrome {
-            GroupBox(title) { content }
-        } else {
-            content
+        Group {
+            if showsChrome {
+                GroupBox(title) { content }
+            } else {
+                content
+            }
+        }
+        .sheet(isPresented: creating.binding) {
+            NativeCollectionEditorSheet(
+                kind: editorKind,
+                existingNames: existingNames,
+                onCancel: { creating.value = false },
+                onSave: { name, object in
+                    if named {
+                        guard let name else { return }
+                        var map = collection.object
+                        map[name] = object
+                        set(.object(map))
+                    } else {
+                        set(.array(collection.array + [object]))
+                    }
+                    creating.value = false
+                }
+            )
         }
     }
     private func fields(for object: ConfigValue) -> [EditorField] {
         let type = object.object["type"]?.text ?? (key == "proxies" ? "ss" : key == "proxy-groups" ? "select" : "http")
         var fields: [EditorField] = []
-        if !named { fields.append(EditorField("name", required: true)) }
+        if !named { fields.append(EditorField("name", title: "名称", required: true)) }
         let choices = key == "proxies" ? documentSchemas.proxies.map(\.key) : key == "proxy-groups" ? ["select", "url-test", "fallback", "load-balance"] : ["http", "file", "inline"]
-        fields.append(EditorField("type", kind: "choice", required: true, choices: choices))
+        fields.append(EditorField("type", kind: "choice", title: "类型", required: true, choices: choices))
         switch key {
         case "proxies": fields += documentSchemas.proxies.first(where: { $0.key == type })?.fields.filter { !["name", "type"].contains($0.path) } ?? []
         case "proxy-groups":
-            fields.append(EditorField("proxies", kind: "list", elementKind: "target"))
+            fields.append(EditorField("proxies", kind: "list", title: "代理列表", elementKind: "target"))
             fields += groupEditorFields(type).filter { $0.path != "default-selected" }
         case "proxy-providers": fields += proxyProviderEditorFields().filter { $0.path != "type" }
         default: fields += ruleProviderEditorFields(type)
@@ -418,22 +473,6 @@ struct NativeCollectionView: View {
     }
     private func remove(_ name: String) { var object = collection.object; object.removeValue(forKey: name); set(.object(object)) }
     private func move(_ index: Int, _ offset: Int) { var rows = collection.array; rows.swapAt(index, index + offset); set(.array(rows)) }
-    private func add() {
-        if named {
-            var object = collection.object; var number = 1
-            while object["provider\(number)"] != nil { number += 1 }
-            object["provider\(number)"] = .object(["type": .string("http")]); set(.object(object))
-        } else {
-            var rows = collection.array
-            let prefix = key == "proxies" ? "代理" : "代理组"
-            let names = Set(rows.compactMap { $0.object["name"]?.text })
-            var number = 1
-            while names.contains(prefix + String(number)) { number += 1 }
-            var item: [String: ConfigValue] = ["name": .string(prefix + String(number)), "type": .string(key == "proxies" ? "ss" : "select")]
-            if key == "proxy-groups" { item["proxies"] = .array([.string("DIRECT")]) }
-            rows.append(.object(item)); set(.array(rows))
-        }
-    }
 }
 
 private struct NativeNamedEntry: View {
@@ -462,91 +501,11 @@ private struct NativeNamedEntry: View {
 private struct NativeObjectView: View {
     @Binding var value: ConfigValue
     let fields: [EditorField]
-    var showAdditionalKeys = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if case .object = value {
                 NativeFieldsView(fields: fields, value: $value)
-                if showAdditionalKeys {
-                    ExtraFieldsView(value: $value, known: knownPaths(fields))
-                }
             } else { GenericValueEditor(value: $value) }
-        }
-    }
-}
-
-struct ExtraFieldsView: View {
-    @Binding var value: ConfigValue
-    let known: Set<String>
-    var prefix = ""
-    var depth = 0
-    @StateObject private var newKey = ViewState("")
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(value.object.keys.sorted(), id: \.self) { key in
-                let path = prefix.isEmpty ? key : prefix + "." + key
-                if !known.contains(path) {
-                    if known.contains(where: { $0.hasPrefix(path + ".") }), case .object = value.object[key] {
-                        NestedExtraObject(key: key, path: path, value: binding(key), known: known, depth: depth)
-                    } else {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(key)
-                                Text(path).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                            }
-                            .frame(width: 150, alignment: .leading)
-                            GenericValueEditor(value: binding(key))
-                            Button { var object = value.object; object.removeValue(forKey: key); value = .object(object) } label: { Image(systemName: "trash") }.help("移除 " + key)
-                        }
-                        .padding(.leading, CGFloat(depth) * nestedFieldIndent)
-                    }
-                }
-            }
-            HStack {
-                TextField("原生字段名", text: newKey.binding)
-                Button("添加字段") {
-                    var object = value.object; object[newKey.value] = .string(""); value = .object(object); newKey.value = ""
-                }.disabled(newKey.value.isEmpty || value.object[newKey.value] != nil)
-            }
-            .padding(.leading, CGFloat(depth) * nestedFieldIndent)
-        }
-    }
-    private func binding(_ key: String) -> Binding<ConfigValue> {
-        Binding(get: { value.object[key] ?? .null }, set: { var object = value.object; object[key] = $0; value = .object(object) })
-    }
-}
-
-private struct NestedExtraObject: View {
-    let key: String
-    let path: String
-    @Binding var value: ConfigValue
-    let known: Set<String>
-    var depth = 0
-    @StateObject private var expanded = ViewState(false)
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button { expanded.value.toggle() } label: {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded.value ? 90 : 0))
-                        .frame(width: 12, height: 16)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(key).foregroundStyle(.primary)
-                        Text(path).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.leading, CGFloat(depth) * nestedFieldIndent)
-            .accessibilityLabel(key)
-            .accessibilityValue(expanded.value ? "已展开" : "已折叠")
-            if expanded.value {
-                ExtraFieldsView(value: $value, known: known, prefix: path, depth: depth + 1)
-            }
         }
     }
 }
@@ -575,7 +534,21 @@ struct GenericValueEditor: View {
     private var contents: AnyView {
         switch value {
         case .null: return AnyView(Text("null").foregroundStyle(.secondary))
-        case .object: return AnyView(ExtraFieldsView(value: $value, known: []))
+        case .object(let object):
+            return AnyView(VStack(alignment: .leading, spacing: 8) {
+                ForEach(object.keys.sorted(), id: \.self) { key in
+                    HStack(alignment: .top) {
+                        Text(key).frame(width: 150, alignment: .leading)
+                        GenericValueEditor(value: Binding(
+                            get: { value.object[key] ?? .null },
+                            set: { var object = value.object; object[key] = $0; value = .object(object) }
+                        ))
+                        Button {
+                            var object = value.object; object.removeValue(forKey: key); value = .object(object)
+                        } label: { Image(systemName: "trash") }.help("移除 " + key)
+                    }
+                }
+            })
         case .array(let rows):
             return AnyView(VStack(alignment: .leading, spacing: 8) {
                 ForEach(rows.indices, id: \.self) { index in
@@ -595,9 +568,16 @@ struct GenericValueEditor: View {
 
 private struct NativeListenersView: View {
     @Binding var value: ConfigValue
+    @StateObject private var creating = ViewState(false)
+    @StateObject private var draft = ViewState(ConfigValue.object([:]))
     private var rows: [ConfigValue] {
         if case .array(let items) = value { return items }
         return []
+    }
+    private var existingNames: Set<String> { Set(rows.compactMap { $0.object["name"]?.text }) }
+    private var canConfirmCreate: Bool {
+        let name = draft.value.object["name"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !name.isEmpty && !existingNames.contains(name)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -605,7 +585,7 @@ private struct NativeListenersView: View {
                 ForEach(rows.indices, id: \.self) { index in
                     DisclosureGroup(rows[index].object["name"]?.text ?? "入站 \(index + 1)") {
                         VStack(alignment: .leading, spacing: 8) {
-                            NativeObjectView(value: entry(index), fields: listenerCommonFields(), showAdditionalKeys: true)
+                            NativeObjectView(value: entry(index), fields: listenerCommonFields())
                             HStack {
                                 Button("上移") { move(index, -1) }.disabled(index == 0)
                                 Button("下移") { move(index, 1) }.disabled(index + 1 == rows.count)
@@ -618,7 +598,12 @@ private struct NativeListenersView: View {
             } else {
                 GenericValueEditor(value: $value)
             }
-            Button { add() } label: { Label("添加入站", systemImage: "plus") }
+            Button { beginCreate() } label: { Label("新建", systemImage: "plus") }
+        }
+        .sheet(isPresented: creating.binding) {
+            CreateEntrySheet(title: "添加入站", canConfirm: canConfirmCreate, onCancel: { creating.value = false }, onConfirm: commitCreate) {
+                NativeObjectView(value: draft.binding, fields: listenerCommonFields())
+            }
         }
     }
     private func entry(_ index: Int) -> Binding<ConfigValue> {
@@ -632,25 +617,34 @@ private struct NativeListenersView: View {
     private func remove(_ index: Int) {
         var items = rows; items.remove(at: index); value = .array(items)
     }
-    private func add() {
-        var items = rows
+    private func beginCreate() {
         var number = 1
-        let names = Set(items.compactMap { $0.object["name"]?.text })
-        while names.contains("listener\(number)") { number += 1 }
-        items.append(.object([
+        while existingNames.contains("listener\(number)") { number += 1 }
+        draft.value = .object([
             "name": .string("listener\(number)"),
             "type": .string("mixed"),
             "port": .integer(7890 + number)
-        ]))
-        value = .array(items)
+        ])
+        creating.value = true
+    }
+    private func commitCreate() {
+        guard canConfirmCreate else { return }
+        value = .array(rows + [draft.value])
+        creating.value = false
     }
 }
 
 private struct NativeTunnelsView: View {
     @Binding var value: ConfigValue
+    @StateObject private var creating = ViewState(false)
+    @StateObject private var draft = ViewState(ConfigValue.object([:]))
     private var rows: [ConfigValue] {
         if case .array(let items) = value { return items }
         return []
+    }
+    private var canConfirmCreate: Bool {
+        !(draft.value.object["address"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
+            && !(draft.value.object["target"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -671,7 +665,12 @@ private struct NativeTunnelsView: View {
             } else {
                 GenericValueEditor(value: $value)
             }
-            Button { add() } label: { Label("添加隧道", systemImage: "plus") }
+            Button { beginCreate() } label: { Label("新建", systemImage: "plus") }
+        }
+        .sheet(isPresented: creating.binding) {
+            CreateEntrySheet(title: "添加隧道", canConfirm: canConfirmCreate, onCancel: { creating.value = false }, onConfirm: commitCreate) {
+                NativeObjectView(value: draft.binding, fields: tunnelEditorFields())
+            }
         }
     }
     private func entry(_ index: Int) -> Binding<ConfigValue> {
@@ -685,21 +684,32 @@ private struct NativeTunnelsView: View {
     private func remove(_ index: Int) {
         var items = rows; items.remove(at: index); value = .array(items)
     }
-    private func add() {
-        value = .array(rows + [.object([
+    private func beginCreate() {
+        draft.value = .object([
             "network": .array([.string("tcp")]),
             "address": .string("127.0.0.1:6553"),
             "target": .string("127.0.0.1:80")
-        ])])
+        ])
+        creating.value = true
+    }
+    private func commitCreate() {
+        guard canConfirmCreate else { return }
+        value = .array(rows + [draft.value])
+        creating.value = false
     }
 }
 
 private struct NativeSubRulesView: View {
     @Binding var value: ConfigValue
-    @StateObject private var newName = ViewState("")
+    @StateObject private var creating = ViewState(false)
+    @StateObject private var draftName = ViewState("")
     private var names: [String] {
         if case .object(let object) = value { return object.keys.sorted() }
         return []
+    }
+    private var canConfirmCreate: Bool {
+        let name = draftName.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !name.isEmpty && !names.contains(name)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -715,10 +725,16 @@ private struct NativeSubRulesView: View {
             } else {
                 GenericValueEditor(value: $value)
             }
-            HStack {
-                TextField("子规则名称", text: newName.binding)
-                Button("添加") { add() }
-                    .disabled(newName.value.isEmpty || names.contains(newName.value))
+            Button { beginCreate() } label: { Label("新建", systemImage: "plus") }
+        }
+        .sheet(isPresented: creating.binding) {
+            CreateEntrySheet(title: "添加子规则", canConfirm: canConfirmCreate, onCancel: { creating.value = false }, onConfirm: commitCreate) {
+                formRow("name *", labelWidth: editorLabelWidth) {
+                    TextField("子规则名称", text: draftName.binding).textFieldStyle(.roundedBorder)
+                }
+                if !draftName.value.isEmpty && names.contains(draftName.value.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    Text("名称已存在").foregroundStyle(.red).font(.caption)
+                }
             }
         }
     }
@@ -737,24 +753,26 @@ private struct NativeSubRulesView: View {
         object.removeValue(forKey: name)
         value = .object(object)
     }
-    private func add() {
-        let name = newName.value
-        guard !name.isEmpty else { return }
+    private func beginCreate() {
+        var number = 1
+        while names.contains("sub-rule-\(number)") { number += 1 }
+        draftName.value = "sub-rule-\(number)"
+        creating.value = true
+    }
+    private func commitCreate() {
+        guard canConfirmCreate else { return }
+        let name = draftName.value.trimmingCharacters(in: .whitespacesAndNewlines)
         var object = value.object
-        guard object[name] == nil else { return }
         object[name] = .array([])
         value = .object(object)
-        newName.value = ""
+        creating.value = false
     }
 }
 
 private struct NativeRulesView: View {
     @Binding var value: ConfigValue
     var showsChrome = true
-    @StateObject private var type = ViewState("DOMAIN-SUFFIX")
-    @StateObject private var condition = ViewState("")
-    @StateObject private var target = ViewState("DIRECT")
-    private let types = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "DOMAIN-REGEX", "IP-CIDR", "IP-CIDR6", "GEOIP", "GEOSITE", "IP-ASN", "PROCESS-NAME", "PROCESS-PATH", "DST-PORT", "SRC-IP-CIDR", "NETWORK", "RULE-SET", "AND", "OR", "NOT", "SUB-RULE", "MATCH"]
+    @StateObject private var creating = ViewState(false)
     var body: some View {
         let content = VStack(alignment: .leading, spacing: 8) {
             ForEach(value.array.indices, id: \.self) { index in
@@ -767,23 +785,29 @@ private struct NativeRulesView: View {
                     DeleteButton(action: { var rows = value.array; rows.remove(at: index); value = .array(rows) })
                 }
             }
-            Divider()
-            Picker("规则类型", selection: type.binding) { ForEach(types, id: \.self) { Text($0).tag($0) } }
-            if type.value != "MATCH" {
-                VisualValue(field: EditorField("value", kind: type.value == "RULE-SET" ? "rule-provider" : "string"), value: Binding(get: { .string(condition.value) }, set: { condition.value = $0.text }), compact: true)
-            }
-            VisualValue(field: EditorField("target", kind: type.value == "SUB-RULE" ? "sub-rule" : "target"),
-                        value: Binding(get: { .string(target.value) }, set: { target.value = $0.text }), compact: true)
-            Button("添加规则") {
-                let rule = type.value == "MATCH" ? "MATCH," + target.value : type.value + "," + condition.value + "," + target.value
-                value = .array(value.array + [.string(rule)])
-            }.disabled(target.value.isEmpty || (type.value != "MATCH" && condition.value.isEmpty))
+            Button { creating.value = true } label: { Label("新建", systemImage: "plus") }
         }.padding(showsChrome ? 6 : 0)
 
-        if showsChrome {
-            GroupBox("路由规则 · rules") { content }
-        } else {
-            content
+        Group {
+            if showsChrome {
+                GroupBox("路由规则 · rules") { content }
+            } else {
+                content
+            }
+        }
+        .sheet(isPresented: creating.binding) {
+            NativeRuleEditorSheet(
+                existingRules: value.array.map(\.text),
+                onCancel: { creating.value = false },
+                onSave: { rule, atTop in
+                    if atTop {
+                        value = .array([.string(rule)] + value.array)
+                    } else {
+                        value = .array(value.array + [.string(rule)])
+                    }
+                    creating.value = false
+                }
+            )
         }
     }
     private func move(_ index: Int, _ offset: Int) { var rows = value.array; rows.swapAt(index, index + offset); value = .array(rows) }
