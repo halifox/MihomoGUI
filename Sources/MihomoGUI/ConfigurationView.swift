@@ -248,21 +248,17 @@ func knownPaths(_ fields: [EditorField]) -> Set<String> {
     })
 }
 
+private let nestedFieldIndent: CGFloat = 20
+
 struct NativeFieldsView: View {
     let fields: [EditorField]
     @Binding var value: ConfigValue
+    var depth = 0
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(fields) { original in
                 if original.kind == "group" {
-                    DisclosureGroup {
-                        NativeFieldsView(fields: original.children ?? [], value: $value).padding(.vertical, 6)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(configFieldTitle(original.path, document: original.document ?? "general.md"))
-                            Text(original.path).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                        }
-                    }
+                    NestedConfigGroup(field: original, value: $value, depth: depth)
                 } else {
                     VisualField(field: referencedField(original), value: Binding(get: {
                         typedPath(original.path, in: value.object)
@@ -271,6 +267,7 @@ struct NativeFieldsView: View {
                         setTypedPath(original.path, value: $0, in: &object)
                         value = .object(object)
                     }), compact: true, inputEnabled: original.unavailableReason == nil)
+                        .padding(.leading, CGFloat(depth) * nestedFieldIndent)
                         .environment(\.formHelpDocument, original.document ?? "general.md")
                 }
             }
@@ -281,6 +278,49 @@ struct NativeFieldsView: View {
         if ["proxy", "dialer-proxy", "empty-fallback"].contains(field.path), field.kind == "string" { field.kind = "target" }
         if field.path == "use" { field.elementKind = "provider" }
         return field
+    }
+}
+
+private struct NestedConfigGroup: View {
+    let field: EditorField
+    @Binding var value: ConfigValue
+    var depth = 0
+    @StateObject private var expanded = ViewState(false)
+    private var title: String {
+        configFieldTitle(field.path, document: field.document ?? "general.md")
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                expanded.value.toggle()
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded.value ? 90 : 0))
+                        .frame(width: 12, height: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .foregroundStyle(.primary)
+                        Text(field.path)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, CGFloat(depth) * nestedFieldIndent)
+            .accessibilityLabel(title)
+            .accessibilityValue(expanded.value ? "已展开" : "已折叠")
+            .accessibilityHint("点按展开或折叠")
+            if expanded.value {
+                NativeFieldsView(fields: field.children ?? [], value: $value, depth: depth + 1)
+                    .padding(.vertical, 2)
+            }
+        }
     }
 }
 
@@ -422,6 +462,7 @@ struct ExtraFieldsView: View {
     @Binding var value: ConfigValue
     let known: Set<String>
     var prefix = ""
+    var depth = 0
     @StateObject private var newKey = ViewState("")
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -429,7 +470,7 @@ struct ExtraFieldsView: View {
                 let path = prefix.isEmpty ? key : prefix + "." + key
                 if !known.contains(path) {
                     if known.contains(where: { $0.hasPrefix(path + ".") }), case .object = value.object[key] {
-                        DisclosureGroup(key) { ExtraFieldsView(value: binding(key), known: known, prefix: path) }
+                        NestedExtraObject(key: key, path: path, value: binding(key), known: known, depth: depth)
                     } else {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 1) {
@@ -440,6 +481,7 @@ struct ExtraFieldsView: View {
                             GenericValueEditor(value: binding(key))
                             Button { var object = value.object; object.removeValue(forKey: key); value = .object(object) } label: { Image(systemName: "trash") }.help("移除 " + key)
                         }
+                        .padding(.leading, CGFloat(depth) * nestedFieldIndent)
                     }
                 }
             }
@@ -449,10 +491,46 @@ struct ExtraFieldsView: View {
                     var object = value.object; object[newKey.value] = .string(""); value = .object(object); newKey.value = ""
                 }.disabled(newKey.value.isEmpty || value.object[newKey.value] != nil)
             }
+            .padding(.leading, CGFloat(depth) * nestedFieldIndent)
         }
     }
     private func binding(_ key: String) -> Binding<ConfigValue> {
         Binding(get: { value.object[key] ?? .null }, set: { var object = value.object; object[key] = $0; value = .object(object) })
+    }
+}
+
+private struct NestedExtraObject: View {
+    let key: String
+    let path: String
+    @Binding var value: ConfigValue
+    let known: Set<String>
+    var depth = 0
+    @StateObject private var expanded = ViewState(false)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { expanded.value.toggle() } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded.value ? 90 : 0))
+                        .frame(width: 12, height: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(key).foregroundStyle(.primary)
+                        Text(path).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, CGFloat(depth) * nestedFieldIndent)
+            .accessibilityLabel(key)
+            .accessibilityValue(expanded.value ? "已展开" : "已折叠")
+            if expanded.value {
+                ExtraFieldsView(value: $value, known: known, prefix: path, depth: depth + 1)
+            }
+        }
     }
 }
 
