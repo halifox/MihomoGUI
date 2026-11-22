@@ -6,6 +6,7 @@ struct VisualValue: View {
     let field: EditorField
     @Binding var value: ConfigValue
     var compact = false
+    @Environment(\.configurationSuggestions) private var suggestions
     var body: some View { input }
     private var displayedText: String {
         if field.kind == "choice", value.text.isEmpty,
@@ -34,10 +35,19 @@ struct VisualValue: View {
                 if !value.text.isEmpty, !(field.choices ?? []).contains(value.text) { Text(optionLabel(value.text)).tag(value.text) }
                 ForEach(field.choices ?? [], id: \.self) { Text(optionLabel($0)).tag($0) }
             }.labelsHidden())
+        case "target", "provider", "rule-provider":
+            return AnyView(HStack {
+                TextField(field.title, text: text).textFieldStyle(.roundedBorder)
+                Menu {
+                    ForEach(suggestions[field.kind] ?? [], id: \.self) { name in Button(name) { text.wrappedValue = name } }
+                } label: { Image(systemName: "chevron.down") }
+                    .menuStyle(.borderlessButton).fixedSize().help("从配置中选择，或直接输入原生名称")
+            })
         case "secret": return AnyView(SecretField(field.title, text: text))
         case "list": return AnyView(ValueList(field: field, value: $value, compact: compact))
         case "map": return AnyView(ValueMap(field: field, value: $value, compact: compact))
         case "object":
+            if field.children == nil { return AnyView(GenericValueEditor(value: $value)) }
             return AnyView(VStack(alignment: .leading) {
                 ForEach(field.children ?? []) { child in
                     VisualField(field: child, value: Binding(get: { typedPath(child.path, in: value.object) }, set: {
@@ -50,27 +60,11 @@ struct VisualValue: View {
     }
 }
 
-func typedPath(_ path: String, in object: [String: ConfigValue]) -> ConfigValue? {
-    guard validConfigPath(path) else { return nil }
-    let parts = path.split(separator: ".", maxSplits: 1).map(String.init)
-    if parts.count == 1 { return object[path] }
-    return typedPath(parts[1], in: object[parts[0]]?.object ?? [:])
-}
-
-func setTypedPath(_ path: String, value: ConfigValue?, in object: inout [String: ConfigValue]) {
-    guard validConfigPath(path) else { return }
-    let parts = path.split(separator: ".", maxSplits: 1).map(String.init)
-    if parts.count == 1 { object[path] = value; return }
-    var nested = object[parts[0]]?.object ?? [:]
-    setTypedPath(parts[1], value: value, in: &nested)
-    object[parts[0]] = nested.isEmpty ? nil : .object(nested)
-}
-
 // Shared by schema-defined credentials and subscription URLs; visibility belongs to this field.
 struct SecretField: View {
     let title: String
     @Binding var text: String
-    @State private var revealed = false
+    @StateObject private var revealed = ViewState(false)
 
     init(_ title: String, text: Binding<String>) {
         self.title = title
@@ -80,17 +74,17 @@ struct SecretField: View {
     var body: some View {
         HStack {
             Group {
-                if revealed { TextField(title, text: $text) }
+                if revealed.value { TextField(title, text: $text) }
                 else { SecureField(title, text: $text) }
             }.textFieldStyle(.roundedBorder)
-                .privacySensitive(!revealed)
-            Button { revealed.toggle() } label: {
-                Image(systemName: revealed ? "eye.slash" : "eye")
+                .privacySensitive(!revealed.value)
+            Button { revealed.value.toggle() } label: {
+                Image(systemName: revealed.value ? "eye.slash" : "eye")
             }
             .buttonStyle(.borderless)
-            .help(revealed ? "隐藏" + title : "显示" + title)
-            .accessibilityLabel(revealed ? "隐藏" + title : "显示" + title)
+            .help(revealed.value ? "隐藏" + title : "显示" + title)
+            .accessibilityLabel(revealed.value ? "隐藏" + title : "显示" + title)
         }
-        .onDisappear { revealed = false }
+        .onDisappear { revealed.value = false }
     }
 }

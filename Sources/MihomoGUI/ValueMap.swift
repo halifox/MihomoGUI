@@ -12,12 +12,16 @@ struct InvalidMapPreference: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
+private final class MapEditorState: ObservableObject {
+    @Published var entries: [MapEntry] = []
+    @Published var published: ConfigValue?
+}
+
 struct ValueMap: View {
     let field: EditorField
     @Binding var value: ConfigValue
     var compact = false
-    @State private var entries: [MapEntry] = []
-    @State private var published: ConfigValue?
+    @StateObject private var state = MapEditorState()
     @FocusState private var focusedName: UUID?
     var isHeader: Bool { ["header", "headers"].contains(field.path.components(separatedBy: ".").last ?? "") }
     var supportsList: Bool { field.elementKind == "list" }
@@ -25,77 +29,104 @@ struct ValueMap: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach($entries) { $entry in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .top, spacing: 8) {
-                        TextField(isHeader ? "请求头名称" : "键名", text: $entry.name)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 160)
-                            .focused($focusedName, equals: entry.id)
-                            .accessibilityLabel(isHeader ? "请求头名称" : "键名")
-                        VStack(alignment: .leading, spacing: 4) {
-                            if supportsList, case .array = entry.value {
-                                ValueList(field: EditorField("value", kind: "list", elementKind: isHeader ? "secret" : "string"), value: $entry.value, compact: compact, addTitle: "添加值")
-                            } else {
-                                VisualValue(field: item, value: $entry.value, compact: compact)
-                            }
-                            if supportsList && !isArray(entry.value) {
-                                Button("添加值") {
-                                    if case .array = entry.value {
-                                        entry.value = .array(entry.value.array + [.string("")])
-                                    } else { entry.value = .array([entry.value, .string("")]) }
-                                }
-                                .controlSize(.small)
-                            }
-                        }
-                        Button(role: .destructive) {
-                            entries.removeAll { $0.id == entry.id }
-                        } label: { formActionIcon("trash") }
-                        .help("删除" + (isHeader ? "请求头" : "条目"))
-                        .accessibilityLabel("删除 \(entry.name)")
-                    }
-                    if let message = validation(entry) {
-                        Text(message).font(.caption).foregroundStyle(.red)
-                    }
-                }
+            ForEach(Array(state.entries.indices), id: \.self) { index in
+                mapRow(index)
             }
             Button {
                 let entry = MapEntry(name: "", value: emptyValue(item))
-                entries.append(entry)
+                state.entries.append(entry)
                 focusedName = entry.id
             } label: { Label(isHeader ? "添加请求头" : "添加条目", systemImage: "plus") }
         }
-        .preference(key: InvalidMapPreference.self, value: entries.contains { validation($0) != nil })
-        .onAppear { if published == nil { reload() } }
-        .onChange(of: entries.map { $0.name }) { _ in publish() }
-        .onChange(of: entries.map { $0.value }) { _ in publish() }
+        .preference(key: InvalidMapPreference.self, value: state.entries.contains { validation($0) != nil })
+        .onAppear { if state.published == nil { reload() } }
+        .onChange(of: state.entries.map { $0.name }) { _ in publish() }
+        .onChange(of: state.entries.map { $0.value }) { _ in publish() }
         .onChange(of: value) { updated in
-            if updated != published { reload() }
+            if updated != state.published { reload() }
+        }
+    }
+
+    @ViewBuilder
+    private func mapRow(_ index: Int) -> some View {
+        let entry = state.entries[index]
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 8) {
+                TextField(isHeader ? "请求头名称" : "键名", text: Binding(
+                    get: { state.entries.indices.contains(index) ? state.entries[index].name : "" },
+                    set: { if state.entries.indices.contains(index) { state.entries[index].name = $0 } }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 160)
+                .focused($focusedName, equals: entry.id)
+                .accessibilityLabel(isHeader ? "请求头名称" : "键名")
+                VStack(alignment: .leading, spacing: 4) {
+                    if supportsList, case .array = entry.value {
+                        ValueList(
+                            field: EditorField("value", kind: "list", elementKind: isHeader ? "secret" : "string"),
+                            value: Binding(
+                                get: { state.entries.indices.contains(index) ? state.entries[index].value : .array([]) },
+                                set: { if state.entries.indices.contains(index) { state.entries[index].value = $0 } }
+                            ),
+                            compact: compact,
+                            addTitle: "添加值"
+                        )
+                    } else {
+                        VisualValue(
+                            field: item,
+                            value: Binding(
+                                get: { state.entries.indices.contains(index) ? state.entries[index].value : emptyValue(item) },
+                                set: { if state.entries.indices.contains(index) { state.entries[index].value = $0 } }
+                            ),
+                            compact: compact
+                        )
+                    }
+                    if supportsList && !isArray(entry.value) {
+                        Button("添加值") {
+                            guard state.entries.indices.contains(index) else { return }
+                            if case .array = state.entries[index].value {
+                                state.entries[index].value = .array(state.entries[index].value.array + [.string("")])
+                            } else {
+                                state.entries[index].value = .array([state.entries[index].value, .string("")])
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                Button(role: .destructive) {
+                    state.entries.removeAll { $0.id == entry.id }
+                } label: { formActionIcon("trash") }
+                .help("删除" + (isHeader ? "请求头" : "条目"))
+                .accessibilityLabel("删除 \(entry.name)")
+            }
+            if let message = validation(entry) {
+                Text(message).font(.caption).foregroundStyle(.red)
+            }
         }
     }
 
     func isArray(_ value: ConfigValue) -> Bool {
         if case .array = value { return true }; return false
     }
-    func normalized(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    func normalized(_ name: String) -> String { name }
     func validation(_ entry: MapEntry) -> String? {
-        mapEntryError(entry, entries: entries, isHeader: isHeader)
+        mapEntryError(entry, entries: state.entries, isHeader: isHeader)
     }
     func reload() {
-        entries = value.object.keys.sorted().map { MapEntry(name: $0, value: value.object[$0]!) }
-        published = value
+        state.entries = value.object.keys.sorted().map { MapEntry(name: $0, value: value.object[$0]!) }
+        state.published = value
     }
     func publish() {
-        guard !entries.contains(where: { validation($0) != nil }) else { return }
-        let updated = ConfigValue.object(Dictionary(uniqueKeysWithValues: entries.map { (normalized($0.name), $0.value) }))
+        guard !state.entries.contains(where: { validation($0) != nil }) else { return }
+        let updated = ConfigValue.object(Dictionary(uniqueKeysWithValues: state.entries.map { (normalized($0.name), $0.value) }))
         guard updated != value else { return }
-        published = updated
+        state.published = updated
         value = updated
     }
 }
 
 func mapEntryError(_ entry: MapEntry, entries: [MapEntry], isHeader: Bool) -> String? {
-        func normalized(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        func normalized(_ name: String) -> String { name }
         let name = normalized(entry.name)
         if name.isEmpty { return isHeader ? "请输入请求头名称" : "请输入键名" }
         if isHeader && !name.utf8.allSatisfy({ byte in

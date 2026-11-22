@@ -27,6 +27,18 @@ public func documentedHelp(document: String, key: String) -> String? {
 
 private let helpDocsJSON = #"""
 {
+  "proxy-providers/index.md|name": "订阅在 GUI 中显示的名称。",
+  "proxy-providers/index.md|url": "HTTP provider 的订阅地址；本应用要求 HTTPS。",
+  "proxy-providers/index.md|interval": "订阅更新周期，单位为秒；0 表示不定时更新。",
+  "proxy-providers/index.md|proxy": "下载和更新订阅使用的出口。新订阅预设 DIRECT，可指定已有代理组。",
+  "proxy-providers/index.md|size-limit": "下载大小上限，单位字节。0 表示不限制。",
+  "proxy-providers/index.md|header": "订阅下载请求头，值为字符串列表。",
+  "proxy-providers/index.md|health-check.enable": "是否由内核执行健康检查。",
+  "proxy-providers/index.md|health-check.url": "通过 provider 节点访问的健康检查地址。",
+  "proxy-providers/index.md|health-check.interval": "健康检查周期，单位为秒；启用检查且值为 0 时，内核使用 300 秒。",
+  "proxy-providers/index.md|health-check.timeout": "健康检查超时，单位为毫秒。",
+  "proxy-providers/index.md|health-check.lazy": "默认 true，未使用该 provider 时不执行定时健康检查。",
+  "proxy-providers/index.md|health-check.expected-status": "健康检查期望的 HTTP 状态码，支持范围，例如 200-299。",
   "dns/hosts.md|hosts": "静态域名映射。键支持域名通配；值支持单个 IP、IP 列表或重定向域名，重定向不支持列表。完整域名优先于通配域名。",
   "dns/index.md|dns.cache-algorithm": "DNS 缓存算法：lru 最近最少使用（默认）；arc 自适应替换缓存。",
   "dns/index.md|dns.default-nameserver": "用于解析 DNS 服务器自身域名的 DNS 地址列表。服务器地址必须使用 IP，可以使用加密 DNS。",

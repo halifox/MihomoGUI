@@ -36,19 +36,6 @@ private func readInput(_ path: String, owner: uid_t, deadline: PrivilegedOperati
     return try readOperationInput(file, deadline: deadline)
 }
 
-private func checkRuleNames(_ names: [String]) throws {
-    guard Set(names).count == names.count, names.count <= 10000,
-          names.allSatisfy({ $0.range(of: "^set-[0-9]+\\.(yaml|text|mrs)$", options: .regularExpression) != nil }) else {
-        throw MihomoGUIError("规则文件标识无效")
-    }
-}
-
-private func checkDirectory(_ path: String) throws {
-    var info = stat()
-    guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == 0,
-          info.st_mode & 0o022 == 0 else { throw MihomoGUIError("系统操作目录权限无效") }
-}
-
 func executeOperation(_ operation: PrivilegedOperation, owner: uid_t, coreRequirement: String, deadline: PrivilegedOperationDeadline = PrivilegedOperationDeadline(timeout: 120)) throws -> Int32 {
     try deadline.check()
     let stage = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("MihomoGUI-operation-" + UUID().uuidString)
@@ -66,112 +53,47 @@ func executeOperation(_ operation: PrivilegedOperation, owner: uid_t, coreRequir
     switch operation {
     case .stop:
         command = stopCoreCommand
-    case .persist(let data):
-        try checkDirectory(rootDirectory)
-        try write(data, "config.yaml")
-        let target = rootDirectory + "/config.yaml"
-        let pending = target + "." + UUID().uuidString
-        command = "set -eu\n/usr/bin/install -o root -g wheel -m 600 " + shellQuote(stage.appendingPathComponent("config.yaml").path) + " " + shellQuote(pending)
-            + "\n/bin/mv -f " + shellQuote(pending) + " " + shellQuote(target)
-    case .install(let source, let settings):
+    case .install(let source):
         try write(readInput(URL(fileURLWithPath: source).appendingPathComponent("mihomo").path, owner: owner, deadline: deadline), "mihomo")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stage.appendingPathComponent("mihomo").path)
         try deadline.check()
         try verifyCore(at: stage.appendingPathComponent("mihomo"), requirement: coreRequirement)
         try deadline.check()
 
-        try write(generateConfig(settings), "config.yaml")
+        let config = try readInput(URL(fileURLWithPath: source).appendingPathComponent("config.yaml").path, owner: owner, deadline: deadline)
+        let object = try parseConfiguration(String(decoding: config, as: UTF8.self))
+        try write(config, "config.yaml")
         let plist: [String: Any] = ["Label": coreLabel,
             "ProgramArguments": [installedCore, "-d", rootDirectory, "-f", rootDirectory + "/config.yaml"],
             "RunAtLoad": true, "KeepAlive": true, "ThrottleInterval": 10,
             "StandardOutPath": "/dev/null", "StandardErrorPath": "/dev/null", "Umask": 0o077]
         try write(PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0), coreLabel + ".plist")
-        let endpoint = try controllerEndpoint(settings)
+        let endpoint = try controllerEndpoint(object)
         func escape(_ value: String) -> String { value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
         try write(Data(("header = \"Authorization: Bearer " + escape(endpoint.secret) + "\"\n").utf8), "health.curl")
         try write(JSONSerialization.data(withJSONObject: ["version": configurationCoreVersion, "port": endpoint.port]), "health.json")
-        var seeds = ["/bin/test ! -L " + shellQuote(rootDirectory + "/rules"), "/bin/mkdir -p " + shellQuote(rootDirectory + "/rules"), "/bin/chmod 700 " + shellQuote(rootDirectory + "/rules")]
-        let providers = settings.options?["rule-providers"]?.object ?? [:]
-        var names = geoAssetsNeeded(settings)
-        for (index, name) in providers.keys.sorted().enumerated() where providers[name]?.object["type"] == .string("file") {
-            names.append("rules/set-\(index)." + (providers[name]?.object["format"]?.text ?? "yaml"))
-        }
+        var seeds: [String] = []
+        let names = geoAssetNames + (try configurationFilePaths(object))
         for name in names {
             try write(readInput(URL(fileURLWithPath: source).appendingPathComponent(name).path, owner: owner, deadline: deadline), name)
+            let parts = name.split(separator: "/").map(String.init)
+            var parent = rootDirectory
+            for component in parts.dropLast() {
+                parent += "/" + component
+                seeds += ["/bin/test ! -L " + shellQuote(parent), "/bin/mkdir -p " + shellQuote(parent), "/bin/chmod 700 " + shellQuote(parent)]
+            }
             let target = rootDirectory + "/" + name
             seeds.append("/bin/test ! -L " + shellQuote(target))
-            seeds.append("/usr/bin/install -o root -g wheel -m 600 " + shellQuote(stage.appendingPathComponent(name).path) + " " + shellQuote(target))
+            let install = "/usr/bin/install -o root -g wheel -m 600 " + shellQuote(stage.appendingPathComponent(name).path) + " " + shellQuote(target)
+            // Preserve GEO updates already owned by the running core.
+            seeds.append(geoAssetNames.contains(name) ? "if [ ! -s " + shellQuote(target) + " ]; then " + install + "; fi" : install)
         }
         command = coreInstallCommand(staging: stage, seedCommands: seeds, controllerPort: endpoint.port)
-    case .prepareRules(let source, let id, let filenames):
-        try checkRuleNames(filenames)
-        try checkDirectory(rootDirectory)
-        for name in filenames {
-            try write(readInput(URL(fileURLWithPath: source).appendingPathComponent(name).path, owner: owner, deadline: deadline), name)
-        }
-        try write(Data((filenames.sorted().joined(separator: "\n") + "\n").utf8), "rule-manifest")
-        command = ruleFilePrepareCommand(staging: stage, id: id, filenames: filenames)
-    case .finishRules(let id, let filenames, let restore):
-        try checkRuleNames(filenames)
-        try checkDirectory(rootDirectory)
-        let backup = rootDirectory + "/rules-backup-" + id.uuidString
-        var info = stat()
-        if lstat(backup, &info) != 0 {
-            guard errno == ENOENT else { throw MihomoGUIError("无法读取规则事务备份") }
-            return 0 // Never prepared, or already retired after a lost reply.
-        }
-        try checkDirectory(backup)
-        try write(Data((filenames.sorted().joined(separator: "\n") + "\n").utf8), "rule-manifest")
-        command = ruleFileFinishCommand(staging: stage, id: id, filenames: filenames, restore: restore)
-
     }
     let result = try runPrivilegedScript(command, timeout: deadline.remaining, expiresAt: deadline.end)
     try deadline.check()
     guard result.status == 0 else { throw PrivilegedCommandFailure(diagnostic: result.diagnostic) }
     return result.status
-}
-
-// Back up every original before publishing the manifest and touching live files.
-// An interrupted prepare without a manifest has not changed any live file.
-func ruleFilePrepareCommand(staging: URL, id: UUID, filenames: [String], directory: String = rootDirectory) -> String {
-    let rules = directory + "/rules"
-    let backup = directory + "/rules-backup-" + id.uuidString
-    var commands = ["set -eu", "/bin/test ! -L " + shellQuote(rules), "/bin/mkdir -p " + shellQuote(rules), "/bin/chmod 700 " + shellQuote(rules), "/bin/mkdir -m 700 " + shellQuote(backup)]
-    for name in filenames {
-        let target = rules + "/" + name
-        commands.append("/bin/test ! -L " + shellQuote(target))
-        commands.append("if [ -e " + shellQuote(target) + " ]; then /bin/cp -p " + shellQuote(target) + " " + shellQuote(backup + "/" + name) + "; fi")
-    }
-    commands.append("/usr/bin/install -m 600 " + shellQuote(staging.appendingPathComponent("rule-manifest").path) + " " + shellQuote(backup + "/manifest-pending"))
-    commands.append("/bin/mv " + shellQuote(backup + "/manifest-pending") + " " + shellQuote(backup + "/manifest"))
-    for name in filenames {
-        commands.append("/usr/bin/install -m 600 " + shellQuote(staging.appendingPathComponent(name).path) + " " + shellQuote(rules + "/" + name))
-    }
-    return commands.joined(separator: "\n")
-}
-
-func ruleFileFinishCommand(staging: URL, id: UUID, filenames: [String], restore: Bool, directory: String = rootDirectory) -> String {
-    let backup = directory + "/rules-backup-" + id.uuidString
-    // Rename only after all restorations finish. Interrupted cleanup must never
-    // turn a missing saved file into an instruction to remove a restored original.
-    let retired = directory + "/rules-retired-" + id.uuidString
-    var commands = ["set -eu", "/bin/test ! -L " + shellQuote(directory + "/rules"),
-                    "if [ ! -e " + shellQuote(backup) + " ]; then exit 0; fi",
-                    "/bin/test ! -L " + shellQuote(backup),
-                    "if [ -e " + shellQuote(backup + "/manifest") + " ]; then",
-                    "/bin/test ! -L " + shellQuote(backup + "/manifest"),
-                    "/usr/bin/cmp -s " + shellQuote(staging.appendingPathComponent("rule-manifest").path) + " " + shellQuote(backup + "/manifest")]
-    if restore {
-        for name in filenames {
-            let target = directory + "/rules/" + name
-            let saved = backup + "/" + name
-            commands.append("/bin/test ! -L " + shellQuote(target))
-            commands.append("/bin/test ! -L " + shellQuote(saved))
-            commands.append("if [ -f " + shellQuote(saved) + " ]; then /bin/cp -p " + shellQuote(saved) + " " + shellQuote(target) + "; else /bin/rm -f " + shellQuote(target) + "; fi")
-        }
-    }
-    commands += ["fi", "/bin/test ! -e " + shellQuote(retired), "/bin/mv " + shellQuote(backup) + " " + shellQuote(retired), "/bin/rm -rf " + shellQuote(retired)]
-    return commands.joined(separator: "\n")
 }
 
 // Bounded protocol and listener checks; no response body is returned in diagnostics.

@@ -1,14 +1,15 @@
 {
   "schema_version": 1,
-  "review_date": "2026-11-15",
+  "review_date": "2026-11-17",
   "documentation_repository": "MetaCubeX/Meta-Docs",
   "documentation_commit": "0ec4dad4496d905b42db3794c49b2ce690a13a5b",
   "core_version": "v1.19.34",
   "core_commit": "0455d0d28c4526937380505153e65a843d8612e8",
   "reviewed_artifacts_sha256": {
     "Sources/MihomoGUICore/DocSchemas.swift": "ac3502fca256b19e8e02ad634a48dede9740c81e008d73ae66ffe2efd070d327",
-    "Sources/MihomoGUICore/HelpDocs.swift": "7ca8f0e6e9736c16cd1c391ce55d745b5aca9f5208c0dfc7df3981cc33da2085",
-    "Sources/MihomoGUICore/Groups.swift": "3e0d7ed36cbd509ae965ccb0b8e3b143ebe8ca898744cd267ad4f24c1fb3ce82"
+    "Sources/MihomoGUICore/HelpDocs.swift": "164bfbe114cd8dba9574ca710b47373f1d7a05184c5f8bbfea37b724a4e618f0",
+    "Sources/MihomoGUICore/Groups.swift": "973f93e7e8051ba73301a576c1344122eaca9ac28942f3baffe06057f9eb0067",
+    "Sources/MihomoGUICore/ProviderFields.swift": "a59d08134720e0f966b01d4cab4f0f09939ca001ec982685ec5d3e0d3c24eebd"
   },
   "documents": [
     {
@@ -208,6 +209,11 @@
       "path": "docs/config/proxy-groups/url-test.md",
       "git_blob_sha1": "bc87abb1874babe7f39ed3a98c1b73e434cf0e7a",
       "sha256": "4937bed6d0b788a006d98566d297c774c3e22670f164be7d3e2d6ee47e1de4df"
+    },
+    {
+      "path": "docs/config/proxy-providers/index.md",
+      "git_blob_sha1": "3e5e161498445308f5b351cf47539bfc9e7c1573",
+      "sha256": "bb382147a01928fa1f66c19af59ebba383f5573dcc6b4c425ff38829c5129d9d"
     },
     {
       "path": "docs/config/rule-providers/index.md",

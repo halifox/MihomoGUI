@@ -11,7 +11,7 @@ struct FieldKeyLabel: View {
     var unavailableReason: String?
     var helpDocument: String?
     var translate = true
-    @State private var platformPresented = false
+    @StateObject private var platformPresented = ViewState(false)
     @Environment(\.formHelpDocument) private var context
     var displayTitle: String {
         guard translate else { return title }
@@ -19,16 +19,26 @@ struct FieldKeyLabel: View {
         return translated + (title.hasSuffix(" *") ? " *" : "")
     }
     var body: some View {
-        HStack(spacing: 6) {
-            Text(displayTitle).textSelection(.enabled).help(key)
+        HStack(alignment: .top, spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(displayTitle).textSelection(.enabled)
+                Text(key)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityLabel("原生字段 " + key)
+            }
+            .help(key)
             FieldHelpButton(key: key, description: description, hint: hint, kind: kind)
                 .environment(\.formHelpDocument, helpDocument ?? context)
             if let reason = unavailableReason {
-                Button { platformPresented.toggle() } label: {
+                Button { platformPresented.value.toggle() } label: {
                     Image(systemName: "exclamationmark.circle").font(.system(size: 12)).foregroundStyle(.orange)
                 }
                 .buttonStyle(.borderless).help("查看平台说明").accessibilityLabel(key + " 平台说明")
-                .popover(isPresented: $platformPresented, arrowEdge: .top) {
+                .popover(isPresented: platformPresented.binding, arrowEdge: .top) {
                     Text(reason).fixedSize(horizontal: false, vertical: true)
                         .padding(14).frame(width: 280, alignment: .leading)
                 }

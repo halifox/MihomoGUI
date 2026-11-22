@@ -24,7 +24,7 @@ struct VisualField: View {
         else { legacyRow }
     }
     var compactRow: some View {
-        HStack(alignment: field.kind == "list" || field.kind == "map" || field.kind == "object" ? .top : .center, spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             FieldKeyLabel(title: field.title + (field.required ? " *" : ""), key: field.path,
                           description: field.description, hint: field.hint, kind: field.kind, unavailableReason: field.unavailableReason, helpDocument: field.document)
                 .frame(width: labelWidth, alignment: .leading)

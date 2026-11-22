@@ -47,8 +47,7 @@ final class PrivilegedRequest {
     }
 }
 
-func privilegedOperation(_ operation: PrivilegedOperation) async throws {
-    let deadline = PrivilegedOperationDeadline()
+func privilegedOperation(_ operation: PrivilegedOperation, deadline: PrivilegedOperationDeadline = PrivilegedOperationDeadline()) async throws {
     let payload = try encodePrivilegedOperation(operation)
     try deadline.check()
     _ = try await runCommand("/bin/sh", ["-c", serviceOwnershipCheckCommand(owner: getuid())], timeout: min(45, deadline.remaining), expiresAt: deadline.end)

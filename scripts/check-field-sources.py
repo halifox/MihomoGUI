@@ -24,7 +24,7 @@ if len(set(paths)) != len(paths) or set(paths) != {'docs/config/' + name for nam
 for item in documents:
     if not re.fullmatch('[0-9a-f]{40}', item['git_blob_sha1']) or not re.fullmatch('[0-9a-f]{64}', item['sha256']):
         raise SystemExit('Invalid source file identity')
-expected = {'Sources/MihomoGUICore/' + name for name in ('DocSchemas.swift', 'HelpDocs.swift', 'Groups.swift')}
+expected = {'Sources/MihomoGUICore/' + name for name in ('DocSchemas.swift', 'HelpDocs.swift', 'Groups.swift', 'ProviderFields.swift')}
 if set(record['reviewed_artifacts_sha256']) != expected:
     raise SystemExit('Incomplete reviewed field artifact inventory')
 for name, digest in record['reviewed_artifacts_sha256'].items():

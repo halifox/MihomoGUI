@@ -7,7 +7,7 @@ struct ValueList: View {
     @Binding var value: ConfigValue
     var compact = false
     var addTitle = "添加一项"
-    @State private var secretVisibilityID = UUID()
+    @StateObject private var secretVisibilityID = ViewState(UUID())
     var item: EditorField {
         EditorField("item", kind: field.elementKind ?? "string", children: field.children)
     }
@@ -32,7 +32,7 @@ struct ValueList: View {
         }
         // Positional rows must not carry a revealed state onto another secret after deletion.
         .onChange(of: value.array.count) { _ in
-            if item.kind == "secret" { secretVisibilityID = UUID() }
+            if item.kind == "secret" { secretVisibilityID.value = UUID() }
         }
     }
     func element(_ index: Int) -> some View {
@@ -42,6 +42,6 @@ struct ValueList: View {
             var array = value.array; guard array.indices.contains(index) else { return }
             array[index] = $0; value = .array(array)
         }), compact: compact)
-        .id(item.kind == "secret" ? secretVisibilityID : nil)
+        .id(item.kind == "secret" ? secretVisibilityID.value as UUID? : nil)
     }
 }
