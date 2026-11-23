@@ -39,6 +39,12 @@ struct ConfigurationView: View {
                     get: { Optional(model.sidebarItem) },
                     set: { item in guard let item else { return }; Task { await model.selectSidebar(item) } }
                 )) {
+                    Section("运行") {
+                        navRow(.traffic, title: "流量", subtitle: nil, symbol: "arrow.up.arrow.down")
+                        navRow(.connections, title: "连接", subtitle: nil, symbol: "arrow.left.arrow.right")
+                        navRow(.logs, title: "日志", subtitle: nil, symbol: "doc.text")
+                        navRow(.nodes, title: "节点", subtitle: nil, symbol: "speedometer")
+                    }
                     Section("配置") {
                         navRow(.general, title: "全局", subtitle: nil, symbol: "slider.horizontal.3")
                         ForEach(visibleGroups, id: \.path) { group in
@@ -62,9 +68,11 @@ struct ConfigurationView: View {
             } detail: {
                 detail
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .disabled(model.busy || !model.loaded)
+                    .disabled(!model.loaded || (!model.sidebarItem.isRuntime && model.busy))
                     .environment(\.configurationSuggestions, model.suggestions)
             }
+            .toolbar(.visible, for: .windowToolbar)
+            .toolbarBackground(.visible, for: .windowToolbar)
             Divider()
             statusBar
         }
@@ -98,10 +106,16 @@ struct ConfigurationView: View {
         }
     }
 
+    private var statusText: String {
+        if let error = model.error { return error }
+        if model.sidebarItem.isRuntime, let note = model.runtimeStatusNote { return note }
+        return model.message
+    }
+
     private var statusBar: some View {
         HStack {
             if model.busy { ProgressView().controlSize(.small) }
-            Text(model.error ?? model.message)
+            Text(statusText)
                 .foregroundStyle(model.error == nil ? Color.secondary : .red)
                 .textSelection(.enabled).lineLimit(3)
             Spacer()
@@ -174,6 +188,14 @@ struct ConfigurationView: View {
                 detailHeading("子规则", key: "sub-rules")
                 NativeSubRulesView(value: subRules)
             }
+        case .traffic:
+            TrafficView()
+        case .connections:
+            ConnectionsView()
+        case .logs:
+            LogsView()
+        case .nodes:
+            NodesView()
         }
     }
 

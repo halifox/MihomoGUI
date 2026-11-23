@@ -10,6 +10,13 @@ final class MihomoGUIModel: ObservableObject {
         case general, dns, tun, sniffer, profile, tls, cors, geox
         case ntp, experimental, iptables, tuicServer, clashForAndroid
         case proxies, proxyGroups, proxyProviders, ruleProviders, rules, listeners, subRules, tunnels, yaml
+        case traffic, connections, logs, nodes
+        var isRuntime: Bool {
+            switch self {
+            case .traffic, .connections, .logs, .nodes: return true
+            default: return false
+            }
+        }
     }
     @Published private(set) var tab = Tab.visual
     @Published var sidebarItem = SidebarItem.general
@@ -20,10 +27,17 @@ final class MihomoGUIModel: ObservableObject {
     @Published private(set) var loaded = false
     @Published private(set) var busy = false
     @Published private(set) var serviceLoaded = false
+    @Published private(set) var runtimeNotice = "内核未启动。应用配置后可以查看流量、连接、日志和节点。"
+    @Published private(set) var runtimeConnectionID = UUID()
     @Published var formHasErrors = false
     @Published var error: String?
     @Published var message = ""
     private var savedData: Data?
+    // Parsed bytes on disk. Runtime calls use this controller, never the unsaved draft.
+    private var savedObject: [String: ConfigValue]?
+    // Bytes confirmed by the last successful apply in this process. Not written to disk.
+    private var appliedData: Data?
+    private var activeEndpoint: RuntimeEndpoint?
     private var revision = 0
     private var parsedRevision = -1
     private var loadingID = UUID()
@@ -63,9 +77,12 @@ final class MihomoGUIModel: ObservableObject {
             if await parseCurrent() {
                 tab = .visual
                 if sidebarItem == .yaml { sidebarItem = .general }
+                rememberSavedObject()
             } else {
                 tab = .yaml
                 sidebarItem = .yaml
+                savedObject = nil
+                updateRuntimePublication()
             }
             message = savedData == nil ? "新配置尚未保存。" : "已打开配置文件。"
         } catch { self.error = error.localizedDescription }
@@ -79,13 +96,17 @@ final class MihomoGUIModel: ObservableObject {
             let data = try await Task.detached { try Data(contentsOf: url) }.value
             guard let text = String(data: data, encoding: .utf8) else { throw MihomoGUIError("配置文件须使用 UTF-8 编码") }
             loadingID = UUID(); fileURL = url; yamlText = text; savedData = data
+            appliedData = nil
             revision += 1; loaded = true; configuration = [:]; formHasErrors = false; error = nil
             if await parseCurrent() {
                 tab = .visual
                 if sidebarItem == .yaml { sidebarItem = .general }
+                rememberSavedObject()
             } else {
                 tab = .yaml
                 sidebarItem = .yaml
+                savedObject = nil
+                updateRuntimePublication()
             }
             message = "已打开配置文件。"
         } catch { self.error = error.localizedDescription }
@@ -111,15 +132,32 @@ final class MihomoGUIModel: ObservableObject {
     }
     func selectSidebar(_ item: SidebarItem) async {
         guard !busy else { return }
+        if item.isRuntime {
+            sidebarItem = item
+            return
+        }
         if item == .yaml {
+            if formHasErrors {
+                error = "请先修正未完成的键值编辑"
+                if sidebarItem.isRuntime { sidebarItem = .general }
+                return
+            }
+            if tab == .yaml {
+                sidebarItem = .yaml
+                return
+            }
             await switchTab(.yaml)
             return
         }
         if tab == .yaml {
             await switchTab(.visual)
-            guard tab == .visual else { return }
+            guard tab == .visual else {
+                sidebarItem = .yaml
+                return
+            }
         } else if formHasErrors {
             error = "请先修正未完成的键值编辑"
+            if sidebarItem.isRuntime { sidebarItem = item }
             return
         }
         sidebarItem = item
@@ -163,6 +201,7 @@ final class MihomoGUIModel: ObservableObject {
         let url = destination ?? fileURL
         let data = Data(yamlText.utf8)
         let expected = url == fileURL ? savedData : (try? Data(contentsOf: url))
+        let switchingFile = url != fileURL
         do {
             try await Task.detached {
                 let exists = FileManager.default.fileExists(atPath: url.path)
@@ -172,7 +211,10 @@ final class MihomoGUIModel: ObservableObject {
                 try data.write(to: url, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             }.value
-            fileURL = url; savedData = data; message = "配置已保存。"; error = nil
+            if switchingFile { appliedData = nil }
+            fileURL = url; savedData = data
+            rememberSavedObject()
+            message = "配置已保存。"; error = nil
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
@@ -188,11 +230,15 @@ final class MihomoGUIModel: ObservableObject {
     }
     func apply() async {
         guard await save() else { return }
+        let snapshot = savedData
         busy = true
         defer { busy = false }
         do {
             try await prepareCoreConfiguration(config: yamlText, sourceDirectory: fileURL.deletingLastPathComponent(), corePath: corePath, apply: true)
-            serviceLoaded = true; message = "配置已应用，内核已启动。退出 GUI 后继续运行。"; error = nil
+            appliedData = snapshot
+            serviceLoaded = true
+            message = "配置已应用，内核已启动。退出 GUI 后继续运行。"; error = nil
+            updateRuntimePublication()
         } catch {
             self.error = "配置已保存，但应用未确认：" + error.localizedDescription
             await refreshService()
@@ -205,7 +251,57 @@ final class MihomoGUIModel: ObservableObject {
         do { try await stopCore(); await refreshService(); message = "内核已停止。"; error = nil }
         catch { self.error = error.localizedDescription }
     }
-    func refreshService() async { serviceLoaded = await coreServiceLoaded() }
+    func refreshService() async {
+        let loaded = await coreServiceLoaded()
+        let changed = loaded != serviceLoaded
+        if changed { serviceLoaded = loaded }
+        if changed { updateRuntimePublication() }
+    }
+    func currentRuntimeEndpoint() throws -> RuntimeEndpoint {
+        guard serviceLoaded else { throw MihomoGUIError("内核未启动") }
+        guard savedData != nil else { throw MihomoGUIError("配置尚未保存，无法连接正在运行的内核") }
+        guard let savedObject else { throw MihomoGUIError("已保存配置无法解析，不能连接内核") }
+        let endpoint = try controllerEndpoint(savedObject)
+        return RuntimeEndpoint(host: endpoint.host, port: endpoint.port, secret: endpoint.secret)
+    }
+    private func rememberSavedObject() {
+        if let savedData, Data(yamlText.utf8) == savedData, parsedRevision == revision {
+            savedObject = configuration
+        } else {
+            savedObject = nil
+        }
+        updateRuntimePublication()
+    }
+    private func updateRuntimePublication() {
+        let notice = makeRuntimeNotice()
+        if notice != runtimeNotice { runtimeNotice = notice }
+        let endpoint = try? currentRuntimeEndpoint()
+        if endpoint != activeEndpoint {
+            activeEndpoint = endpoint
+            runtimeConnectionID = UUID()
+        }
+    }
+    private func makeRuntimeNotice() -> String {
+        if !serviceLoaded { return "内核未启动。应用配置后可以查看流量、连接、日志和节点。" }
+        if savedData == nil { return "配置尚未保存，无法连接正在运行的内核。" }
+        if savedObject == nil { return "已保存配置无法解析，不能连接内核。" }
+        if let savedObject {
+            do { _ = try controllerEndpoint(savedObject) }
+            catch let error as MihomoGUIError { return error.message }
+            catch { return "已保存配置缺少有效的 external-controller，不能连接内核。" }
+        }
+        if let appliedData, appliedData != savedData { return "已保存配置与本次成功应用的内容不一致，这里显示的可能不是正在运行的内核。" }
+        if appliedData == nil { return "连接使用已保存文件里的控制器。这次启动后还没有对当前文件成功应用配置，显示可能与正在运行的内核不符。" }
+        return ""
+    }
+    var runtimeBlockedMessage: String? {
+        guard (try? currentRuntimeEndpoint()) == nil, !runtimeNotice.isEmpty else { return nil }
+        return runtimeNotice
+    }
+    var runtimeStatusNote: String? {
+        guard (try? currentRuntimeEndpoint()) != nil, !runtimeNotice.isEmpty else { return nil }
+        return runtimeNotice
+    }
     func confirmDiscard() -> Bool {
         guard modified else { return true }
         let alert = NSAlert()
