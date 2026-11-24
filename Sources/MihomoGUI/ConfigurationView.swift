@@ -383,11 +383,34 @@ private struct CreateEntrySheet<Content: View>: View {
     }
 }
 
+private struct CollectionItemRow: View {
+    let title: String
+    var detail = ""
+    var edit: (() -> Void)? = nil
+    var deleteMessage = "确定删除此项吗？此操作无法撤销。"
+    let delete: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                if !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            if let edit { Button("编辑", action: edit) }
+            DeleteButton(message: deleteMessage, action: delete)
+        }
+    }
+}
+
 struct NativeCollectionView: View {
     let key: String
     @Binding var value: ConfigValue
     var showsChrome = true
     @StateObject private var creating = ViewState(false)
+    @StateObject private var editingIndex = ViewState<Int?>(nil)
+    @StateObject private var editingName = ViewState<String?>(nil)
     private var named: Bool { key.hasSuffix("providers") }
     private var collection: ConfigValue { value.object[key] ?? (named ? .object([:]) : .array([])) }
     private var validShape: Bool {
@@ -410,28 +433,14 @@ struct NativeCollectionView: View {
         if named { return Set(collection.object.keys) }
         return Set(collection.array.compactMap { $0.object["name"]?.text })
     }
+    private var editingSheet: Binding<Bool> {
+        Binding(get: { named ? editingName.value != nil : editingIndex.value != nil }, set: { if !$0 { editingName.value = nil; editingIndex.value = nil } })
+    }
     var body: some View {
-        let content = VStack(alignment: .leading, spacing: 10) {
+        let content = VStack(alignment: .leading, spacing: 8) {
             if !validShape { GenericValueEditor(value: Binding(get: { collection }, set: set)) }
-            else if named {
-                ForEach(collection.object.keys.sorted(), id: \.self) { name in
-                    NativeNamedEntry(name: name, value: entry(name), schema: fields(for: collection.object[name] ?? .object([:])), rename: { rename(name, to: $0) }, remove: { remove(name) }, deleteMessage: deleteMessage(name))
-                }
-            } else {
-                ForEach(collection.array.indices, id: \.self) { index in
-                    DisclosureGroup(collection.array[index].object["name"]?.text ?? "第 \(index + 1) 项") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            NativeObjectView(value: arrayEntry(index), fields: fields(for: collection.array[index]))
-                            HStack {
-                                Button("上移") { move(index, -1) }.disabled(index == 0)
-                                Button("下移") { move(index, 1) }.disabled(index + 1 == collection.array.count)
-                                Spacer()
-                                DeleteButton(title: "删除", message: referenceDeleteMessage(value.object, name: collection.array[index].object["name"]?.text ?? "", kind: .outlet), action: { var rows = collection.array; rows.remove(at: index); set(.array(rows)) })
-                            }
-                        }.padding(.vertical, 8)
-                    }
-                }
-            }
+            else if named { namedRows }
+            else { arrayRows }
             Button { creating.value = true } label: { Label("新建", systemImage: "plus") }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(showsChrome ? 6 : 0)
 
@@ -460,97 +469,121 @@ struct NativeCollectionView: View {
                 }
             )
         }
+        .sheet(isPresented: editingSheet) { editSheet }
     }
-    private func fields(for object: ConfigValue) -> [EditorField] {
-        let type = object.object["type"]?.text ?? (key == "proxies" ? "ss" : key == "proxy-groups" ? "select" : "http")
-        var fields: [EditorField] = []
-        if !named { fields.append(EditorField("name", title: "名称", required: true)) }
-        let choices = key == "proxies" ? documentSchemas.proxies.map(\.key) : key == "proxy-groups" ? ["select", "url-test", "fallback", "load-balance", "relay"] : ["http", "file", "inline"]
-        fields.append(EditorField("type", kind: "choice", title: "类型", required: true, choices: choices))
-        switch key {
-        case "proxies": fields += documentSchemas.proxies.first(where: { $0.key == type })?.fields.filter { !["name", "type"].contains($0.path) } ?? []
-        case "proxy-groups":
-            fields.append(EditorField("proxies", kind: "list", title: "代理列表", elementKind: "target"))
-            fields += groupEditorFields(type).filter { $0.path != "default-selected" }
-        case "proxy-providers": fields += proxyProviderEditorFields().filter { $0.path != "type" }
-        default: fields += ruleProviderEditorFields(type)
+    @ViewBuilder private var namedRows: some View {
+        ForEach(collection.object.keys.sorted(), id: \.self) { name in
+            if case .object(let object) = collection.object[name] ?? .null {
+                CollectionItemRow(title: name, detail: object["type"]?.text ?? "", edit: { editingName.value = name }, deleteMessage: deleteMessage(name), delete: { remove(name) })
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    CollectionItemRow(title: name, deleteMessage: deleteMessage(name), delete: { remove(name) })
+                    GenericValueEditor(value: namedBinding(name))
+                }
+            }
         }
-        let document = key == "proxies" ? "proxies/" + type + ".md" : key == "proxy-groups" ? "proxy-groups/" + type + ".md" : key + "/index.md"
-        return fields.map { field in var field = field; field.document = document; return field }
+    }
+    @ViewBuilder private var arrayRows: some View {
+        ForEach(collection.array.indices, id: \.self) { index in
+            let row = collection.array[index]
+            if case .object(let object) = row {
+                CollectionItemRow(
+                    title: rowTitle(object, index: index),
+                    detail: object["type"]?.text ?? "",
+                    edit: { editingIndex.value = index },
+                    deleteMessage: referenceDeleteMessage(value.object, name: object["name"]?.text ?? "", kind: .outlet),
+                    delete: { removeArray(at: index) }
+                )
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    CollectionItemRow(title: "第 \(index + 1) 项", delete: { removeArray(at: index) })
+                    GenericValueEditor(value: arrayBinding(index))
+                }
+            }
+        }
+    }
+    @ViewBuilder private var editSheet: some View {
+        if named, let name = editingName.value, let current = collection.object[name] {
+            NativeCollectionEditorSheet(
+                kind: editorKind,
+                existingNames: existingNames.subtracting([name]),
+                existing: current,
+                existingName: name,
+                onCancel: { editingName.value = nil },
+                onSave: { newName, object in
+                    guard let newName else { return }
+                    updateNamed(from: name, to: newName, object: object)
+                    editingName.value = nil
+                }
+            )
+        } else if let index = editingIndex.value, collection.array.indices.contains(index) {
+            let currentName = collection.array[index].object["name"]?.text ?? ""
+            NativeCollectionEditorSheet(
+                kind: editorKind,
+                existingNames: existingNames.subtracting([currentName]),
+                existing: collection.array[index],
+                onCancel: { editingIndex.value = nil },
+                onSave: { _, object in
+                    updateArray(at: index, with: object)
+                    editingIndex.value = nil
+                }
+            )
+        }
+    }
+    private func rowTitle(_ object: [String: ConfigValue], index: Int) -> String {
+        let name = object["name"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "第 \(index + 1) 项" : name
     }
     private func set(_ new: ConfigValue) { var object = value.object; object[key] = new; value = .object(object) }
-    private func entry(_ name: String) -> Binding<ConfigValue> {
-        Binding(get: { collection.object[name] ?? .object([:]) }, set: {
+    private func namedBinding(_ name: String) -> Binding<ConfigValue> {
+        Binding(get: { collection.object[name] ?? .null }, set: {
             var object = collection.object; object[name] = $0; set(.object(object))
         })
     }
-    private func arrayEntry(_ index: Int) -> Binding<ConfigValue> {
-        Binding(get: { collection.array.indices.contains(index) ? collection.array[index] : .object([:]) }, set: { newValue in
+    private func arrayBinding(_ index: Int) -> Binding<ConfigValue> {
+        Binding(get: { collection.array.indices.contains(index) ? collection.array[index] : .null }, set: {
             var rows = collection.array
             guard rows.indices.contains(index) else { return }
-            let oldName = rows[index].object["name"]?.text ?? ""
-            let newName = newValue.object["name"]?.text ?? ""
-            rows[index] = newValue
-            var root = value.object
-            if (key == "proxies" || key == "proxy-groups"), !oldName.isEmpty, !newName.isEmpty, oldName != newName {
-                let duplicated = rows.enumerated().contains { $0.offset != index && $0.element.object["name"]?.text == newName }
-                if duplicated {
-                    var object = newValue.object
-                    object["name"] = .string(oldName)
-                    rows[index] = .object(object)
-                } else {
-                    root[key] = .array(rows)
-                    rewriteConfigReferences(&root, from: oldName, to: newName, kind: .outlet)
-                    value = .object(root)
-                    return
-                }
-            }
-            root[key] = .array(rows)
-            value = .object(root)
+            rows[index] = $0
+            set(.array(rows))
         })
     }
-    private func rename(_ old: String, to name: String) -> Bool {
+    private func updateNamed(from old: String, to name: String, object: ConfigValue) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed == old || collection.object[trimmed] == nil else { return false }
+        guard !trimmed.isEmpty, trimmed == old || collection.object[trimmed] == nil else { return }
         var root = value.object
-        var object = root[key]?.object ?? [:]
-        guard let entry = object.removeValue(forKey: old) else { return false }
-        object[trimmed] = entry
-        root[key] = .object(object)
+        var map = root[key]?.object ?? [:]
+        map.removeValue(forKey: old)
+        map[trimmed] = object
+        root[key] = .object(map)
         if trimmed != old {
             rewriteConfigReferences(&root, from: old, to: trimmed, kind: key == "proxy-providers" ? .proxyProvider : .ruleProvider)
         }
         value = .object(root)
-        return true
+    }
+    private func updateArray(at index: Int, with newValue: ConfigValue) {
+        var rows = collection.array
+        guard rows.indices.contains(index) else { return }
+        let oldName = rows[index].object["name"]?.text ?? ""
+        let newName = newValue.object["name"]?.text ?? ""
+        guard newName.isEmpty || newName == oldName || !rows.enumerated().contains(where: { $0.offset != index && $0.element.object["name"]?.text == newName }) else { return }
+        rows[index] = newValue
+        var root = value.object
+        root[key] = .array(rows)
+        if (key == "proxies" || key == "proxy-groups"), !oldName.isEmpty, !newName.isEmpty, oldName != newName {
+            rewriteConfigReferences(&root, from: oldName, to: newName, kind: .outlet)
+        }
+        value = .object(root)
     }
     private func remove(_ name: String) { var object = collection.object; object.removeValue(forKey: name); set(.object(object)) }
+    private func removeArray(at index: Int) {
+        var rows = collection.array
+        guard rows.indices.contains(index) else { return }
+        rows.remove(at: index)
+        set(.array(rows))
+    }
     private func deleteMessage(_ name: String) -> String {
         referenceDeleteMessage(value.object, name: name, kind: key == "proxy-providers" ? .proxyProvider : .ruleProvider)
-    }
-    private func move(_ index: Int, _ offset: Int) { var rows = collection.array; rows.swapAt(index, index + offset); set(.array(rows)) }
-}
-
-private struct NativeNamedEntry: View {
-    let name: String
-    @Binding var value: ConfigValue
-    let schema: [EditorField]
-    let rename: (String) -> Bool
-    let remove: () -> Void
-    var deleteMessage = "确定删除此项吗？此操作无法撤销。"
-    @StateObject private var editedName = ViewState("")
-    @StateObject private var invalidName = ViewState(false)
-    var body: some View {
-        DisclosureGroup(name) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    TextField("名称", text: editedName.binding)
-                    Button("重命名") { invalidName.value = !rename(editedName.value) }
-                    DeleteButton(message: deleteMessage, action: remove)
-                }
-                if invalidName.value { Text("名称不能为空或重复；重命名后请核对 use 和规则引用。").foregroundStyle(.red) }
-                NativeObjectView(value: $value, fields: schema)
-            }.padding(.vertical, 8)
-        }.onAppear { editedName.value = name }
     }
 }
 
@@ -626,30 +659,41 @@ private struct NativeListenersView: View {
     @EnvironmentObject private var model: MihomoGUIModel
     @Binding var value: ConfigValue
     @StateObject private var creating = ViewState(false)
+    @StateObject private var editing = ViewState<Int?>(nil)
     @StateObject private var draft = ViewState(ConfigValue.object([:]))
     private var rows: [ConfigValue] {
         if case .array(let items) = value { return items }
         return []
     }
-    private var existingNames: Set<String> { Set(rows.compactMap { $0.object["name"]?.text }) }
-    private var canConfirmCreate: Bool {
+    private var reservedNames: Set<String> {
+        Set(rows.enumerated().compactMap { offset, row in
+            offset == editing.value ? nil : row.object["name"]?.text
+        })
+    }
+    private var canConfirm: Bool {
         let name = draft.value.object["name"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return !name.isEmpty && !existingNames.contains(name)
+        return !name.isEmpty && !reservedNames.contains(name)
+    }
+    private var presenting: Binding<Bool> {
+        Binding(get: { creating.value || editing.value != nil }, set: { if !$0 { creating.value = false; editing.value = nil } })
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             if case .array = value {
                 ForEach(rows.indices, id: \.self) { index in
-                    DisclosureGroup(rows[index].object["name"]?.text ?? "入站 \(index + 1)") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            NativeObjectView(value: entry(index), fields: listenerCommonFields())
-                            HStack {
-                                Button("上移") { move(index, -1) }.disabled(index == 0)
-                                Button("下移") { move(index, 1) }.disabled(index + 1 == rows.count)
-                                Spacer()
-                                DeleteButton(title: "删除", message: referenceDeleteMessage(model.configuration, name: rows[index].object["name"]?.text ?? "", kind: .listener), action: { remove(index) })
-                            }
-                        }.padding(.vertical, 8)
+                    if case .object(let object) = rows[index] {
+                        CollectionItemRow(
+                            title: listenerTitle(object, index: index),
+                            detail: listenerDetail(object),
+                            edit: { beginEdit(index) },
+                            deleteMessage: referenceDeleteMessage(model.configuration, name: object["name"]?.text ?? "", kind: .listener),
+                            delete: { remove(index) }
+                        )
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            CollectionItemRow(title: "第 \(index + 1) 项", delete: { remove(index) })
+                            GenericValueEditor(value: rowBinding(index))
+                        }
                     }
                 }
             } else {
@@ -657,64 +701,95 @@ private struct NativeListenersView: View {
             }
             Button { beginCreate() } label: { Label("新建", systemImage: "plus") }
         }
-        .sheet(isPresented: creating.binding) {
-            CreateEntrySheet(title: "添加入站", canConfirm: canConfirmCreate, onCancel: { creating.value = false }, onConfirm: commitCreate) {
+        .sheet(isPresented: presenting) {
+            CreateEntrySheet(title: editing.value == nil ? "添加入站" : "编辑入站", canConfirm: canConfirm, onCancel: { creating.value = false; editing.value = nil }, onConfirm: commit) {
                 NativeObjectView(value: draft.binding, fields: listenerCommonFields())
             }
         }
     }
-    private func entry(_ index: Int) -> Binding<ConfigValue> {
-        Binding(get: { rows.indices.contains(index) ? rows[index] : .object([:]) }, set: { model.updateListener(at: index, to: $0) })
+    private func listenerTitle(_ object: [String: ConfigValue], index: Int) -> String {
+        let name = object["name"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "第 \(index + 1) 项" : name
     }
-    private func move(_ index: Int, _ offset: Int) {
-        var items = rows; items.swapAt(index, index + offset); value = .array(items)
+    private func listenerDetail(_ object: [String: ConfigValue]) -> String {
+        [object["type"]?.text ?? "", object["port"]?.text ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+    private func rowBinding(_ index: Int) -> Binding<ConfigValue> {
+        Binding(get: { rows.indices.contains(index) ? rows[index] : .null }, set: { replace(index, with: $0) })
+    }
+    private func replace(_ index: Int, with item: ConfigValue) {
+        var items = rows
+        guard items.indices.contains(index) else { return }
+        items[index] = item
+        value = .array(items)
     }
     private func remove(_ index: Int) {
-        var items = rows; items.remove(at: index); value = .array(items)
+        var items = rows
+        guard items.indices.contains(index) else { return }
+        items.remove(at: index)
+        value = .array(items)
     }
     private func beginCreate() {
         var number = 1
-        while existingNames.contains("listener\(number)") { number += 1 }
+        while reservedNames.contains("listener\(number)") { number += 1 }
         draft.value = .object([
             "name": .string("listener\(number)"),
             "type": .string("mixed"),
             "port": .integer(7890 + number)
         ])
+        editing.value = nil
         creating.value = true
     }
-    private func commitCreate() {
-        guard canConfirmCreate else { return }
-        value = .array(rows + [draft.value])
+    private func beginEdit(_ index: Int) {
+        guard rows.indices.contains(index) else { return }
+        draft.value = rows[index]
         creating.value = false
+        editing.value = index
+    }
+    private func commit() {
+        guard canConfirm else { return }
+        if let index = editing.value {
+            model.updateListener(at: index, to: draft.value)
+            editing.value = nil
+        } else {
+            value = .array(rows + [draft.value])
+            creating.value = false
+        }
     }
 }
 
 private struct NativeTunnelsView: View {
     @Binding var value: ConfigValue
     @StateObject private var creating = ViewState(false)
+    @StateObject private var editing = ViewState<Int?>(nil)
     @StateObject private var draft = ViewState(ConfigValue.object([:]))
     private var rows: [ConfigValue] {
         if case .array(let items) = value { return items }
         return []
     }
-    private var canConfirmCreate: Bool {
+    private var canConfirm: Bool {
         !(draft.value.object["address"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
             && !(draft.value.object["target"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
     }
+    private var presenting: Binding<Bool> {
+        Binding(get: { creating.value || editing.value != nil }, set: { if !$0 { creating.value = false; editing.value = nil } })
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             if case .array = value {
                 ForEach(rows.indices, id: \.self) { index in
-                    DisclosureGroup(rows[index].object["address"]?.text ?? "隧道 \(index + 1)") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            NativeObjectView(value: entry(index), fields: tunnelEditorFields())
-                            HStack {
-                                Button("上移") { move(index, -1) }.disabled(index == 0)
-                                Button("下移") { move(index, 1) }.disabled(index + 1 == rows.count)
-                                Spacer()
-                                DeleteButton(title: "删除", action: { remove(index) })
-                            }
-                        }.padding(.vertical, 8)
+                    if case .object(let object) = rows[index] {
+                        CollectionItemRow(
+                            title: tunnelTitle(object, index: index),
+                            detail: object["target"]?.text ?? "",
+                            edit: { beginEdit(index) },
+                            delete: { remove(index) }
+                        )
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            CollectionItemRow(title: "第 \(index + 1) 项", delete: { remove(index) })
+                            GenericValueEditor(value: rowBinding(index))
+                        }
                     }
                 }
             } else {
@@ -722,22 +797,30 @@ private struct NativeTunnelsView: View {
             }
             Button { beginCreate() } label: { Label("新建", systemImage: "plus") }
         }
-        .sheet(isPresented: creating.binding) {
-            CreateEntrySheet(title: "添加隧道", canConfirm: canConfirmCreate, onCancel: { creating.value = false }, onConfirm: commitCreate) {
+        .sheet(isPresented: presenting) {
+            CreateEntrySheet(title: editing.value == nil ? "添加隧道" : "编辑隧道", canConfirm: canConfirm, onCancel: { creating.value = false; editing.value = nil }, onConfirm: commit) {
                 NativeObjectView(value: draft.binding, fields: tunnelEditorFields())
             }
         }
     }
-    private func entry(_ index: Int) -> Binding<ConfigValue> {
-        Binding(get: { rows.indices.contains(index) ? rows[index] : .object([:]) }, set: {
-            var items = rows; guard items.indices.contains(index) else { return }; items[index] = $0; value = .array(items)
-        })
+    private func tunnelTitle(_ object: [String: ConfigValue], index: Int) -> String {
+        let address = object["address"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return address.isEmpty ? "第 \(index + 1) 项" : address
     }
-    private func move(_ index: Int, _ offset: Int) {
-        var items = rows; items.swapAt(index, index + offset); value = .array(items)
+    private func rowBinding(_ index: Int) -> Binding<ConfigValue> {
+        Binding(get: { rows.indices.contains(index) ? rows[index] : .null }, set: { replace(index, with: $0) })
+    }
+    private func replace(_ index: Int, with item: ConfigValue) {
+        var items = rows
+        guard items.indices.contains(index) else { return }
+        items[index] = item
+        value = .array(items)
     }
     private func remove(_ index: Int) {
-        var items = rows; items.remove(at: index); value = .array(items)
+        var items = rows
+        guard items.indices.contains(index) else { return }
+        items.remove(at: index)
+        value = .array(items)
     }
     private func beginCreate() {
         draft.value = .object([
@@ -745,12 +828,24 @@ private struct NativeTunnelsView: View {
             "address": .string("127.0.0.1:6553"),
             "target": .string("127.0.0.1:80")
         ])
+        editing.value = nil
         creating.value = true
     }
-    private func commitCreate() {
-        guard canConfirmCreate else { return }
-        value = .array(rows + [draft.value])
+    private func beginEdit(_ index: Int) {
+        guard rows.indices.contains(index) else { return }
+        draft.value = rows[index]
         creating.value = false
+        editing.value = index
+    }
+    private func commit() {
+        guard canConfirm else { return }
+        if let index = editing.value {
+            replace(index, with: draft.value)
+            editing.value = nil
+        } else {
+            value = .array(rows + [draft.value])
+            creating.value = false
+        }
     }
 }
 
@@ -759,6 +854,9 @@ private struct NativeSubRulesView: View {
     @Binding var value: ConfigValue
     @StateObject private var creating = ViewState(false)
     @StateObject private var draftName = ViewState("")
+    @StateObject private var editing = ViewState<String?>(nil)
+    @StateObject private var editName = ViewState("")
+    @StateObject private var editRules = ViewState(ConfigValue.array([]))
     private var names: [String] {
         if case .object(let object) = value { return object.keys.sorted() }
         return []
@@ -767,11 +865,29 @@ private struct NativeSubRulesView: View {
         let name = draftName.value.trimmingCharacters(in: .whitespacesAndNewlines)
         return !name.isEmpty && !names.contains(name)
     }
+    private var trimmedEditName: String { editName.value.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSaveEdit: Bool {
+        guard let original = editing.value, !trimmedEditName.isEmpty else { return false }
+        return trimmedEditName == original || !names.contains(trimmedEditName)
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             if case .object = value {
                 ForEach(names, id: \.self) { name in
-                    SubRuleSection(name: name, rules: binding(name), remove: { remove(name) })
+                    if case .array(let rules) = value.object[name] ?? .null {
+                        CollectionItemRow(
+                            title: name,
+                            detail: "\(rules.count) 条规则",
+                            edit: { beginEdit(name) },
+                            deleteMessage: referenceDeleteMessage(model.configuration, name: name, kind: .subRule),
+                            delete: { remove(name) }
+                        )
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            CollectionItemRow(title: name, deleteMessage: referenceDeleteMessage(model.configuration, name: name, kind: .subRule), delete: { remove(name) })
+                            GenericValueEditor(value: binding(name))
+                        }
+                    }
                 }
             } else {
                 GenericValueEditor(value: $value)
@@ -787,6 +903,32 @@ private struct NativeSubRulesView: View {
                     Text("名称已存在").foregroundStyle(.red).font(.caption)
                 }
             }
+        }
+        .sheet(isPresented: Binding(get: { editing.value != nil }, set: { if !$0 { editing.value = nil } })) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("编辑子规则").font(.title2.bold())
+                formRow("name *", labelWidth: editorLabelWidth) {
+                    TextField("子规则名称", text: editName.binding).textFieldStyle(.roundedBorder)
+                }
+                if let original = editing.value, !trimmedEditName.isEmpty, trimmedEditName != original, names.contains(trimmedEditName) {
+                    Text("名称已存在").foregroundStyle(.red).font(.caption)
+                }
+                ScrollView {
+                    NativeRulesView(value: editRules.binding, showsChrome: false)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    Spacer()
+                    Button("取消") { editing.value = nil }.keyboardShortcut(.cancelAction)
+                    Button("保存") { commitEdit() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canSaveEdit)
+                }
+            }
+            .padding(16)
+            .controlSize(.regular)
+            .frame(width: editorSheetWidth, height: editorSheetHeight)
         }
     }
     private func binding(_ name: String) -> Binding<ConfigValue> {
@@ -810,6 +952,11 @@ private struct NativeSubRulesView: View {
         draftName.value = "sub-rule-\(number)"
         creating.value = true
     }
+    private func beginEdit(_ name: String) {
+        editName.value = name
+        editRules.value = value.object[name] ?? .array([])
+        editing.value = name
+    }
     private func commitCreate() {
         guard canConfirmCreate else { return }
         let name = draftName.value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -818,31 +965,15 @@ private struct NativeSubRulesView: View {
         value = .object(object)
         creating.value = false
     }
-}
-
-private struct SubRuleSection: View {
-    @EnvironmentObject private var model: MihomoGUIModel
-    let name: String
-    @Binding var rules: ConfigValue
-    let remove: () -> Void
-    @StateObject private var editedName = ViewState("")
-    @StateObject private var invalidName = ViewState(false)
-    var body: some View {
-        DisclosureGroup(name) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    TextField("子规则名称", text: editedName.binding).textFieldStyle(.roundedBorder)
-                    Button("重命名") {
-                        invalidName.value = !model.renameSubRule(from: name, to: editedName.value)
-                        if !invalidName.value { editedName.value = editedName.value.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    }
-                }
-                if invalidName.value { Text("名称不能为空或与已有子规则重复。").foregroundStyle(.red).font(.caption) }
-                NativeRulesView(value: $rules, showsChrome: false)
-                DeleteButton(title: "删除子规则集", message: referenceDeleteMessage(model.configuration, name: name, kind: .subRule), action: remove)
-            }.padding(.vertical, 8)
+    private func commitEdit() {
+        guard let original = editing.value, canSaveEdit else { return }
+        if trimmedEditName != original {
+            guard model.renameSubRule(from: original, to: trimmedEditName) else { return }
         }
-        .onAppear { editedName.value = name }
+        var object = model.configuration["sub-rules"]?.object ?? [:]
+        object[trimmedEditName] = editRules.value
+        value = .object(object)
+        editing.value = nil
     }
 }
 
