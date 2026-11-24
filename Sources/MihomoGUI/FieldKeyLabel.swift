@@ -10,11 +10,9 @@ struct FieldKeyLabel: View {
     var kind = ""
     var unavailableReason: String?
     var helpDocument: String?
-    var translate = true
     @StateObject private var platformPresented = ViewState(false)
     @Environment(\.formHelpDocument) private var context
     var displayTitle: String {
-        guard translate else { return title }
         let required = title.hasSuffix(" *")
         let plainTitle = required ? String(title.dropLast(2)) : title
         let translated = configFieldTitle(key, document: context.isEmpty ? "general.md" : context)

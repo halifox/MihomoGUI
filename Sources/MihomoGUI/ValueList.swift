@@ -5,7 +5,6 @@ import MihomoGUICore
 struct ValueList: View {
     let field: EditorField
     @Binding var value: ConfigValue
-    var compact = false
     var addTitle = "添加一项"
     @StateObject private var secretVisibilityID = ViewState(UUID())
     var item: EditorField {
@@ -41,7 +40,7 @@ struct ValueList: View {
         }, set: {
             var array = value.array; guard array.indices.contains(index) else { return }
             array[index] = $0; value = .array(array)
-        }), compact: compact)
+        }))
         .id(item.kind == "secret" ? secretVisibilityID.value as UUID? : nil)
     }
 }

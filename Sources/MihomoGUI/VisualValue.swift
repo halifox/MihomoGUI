@@ -5,7 +5,6 @@ import MihomoGUICore
 struct VisualValue: View {
     let field: EditorField
     @Binding var value: ConfigValue
-    var compact = false
     @Environment(\.configurationSuggestions) private var suggestions
     var body: some View { input }
     private var displayedText: String {
@@ -26,7 +25,7 @@ struct VisualValue: View {
     private var input: AnyView {
         switch field.kind {
         case "boolean":
-            return AnyView(Toggle(compact ? "" : value == .boolean(true) ? "开启" : "关闭", isOn: Binding(get: { value == .boolean(true) }, set: { value = .boolean($0) })))
+            return AnyView(Toggle("", isOn: Binding(get: { value == .boolean(true) }, set: { value = .boolean($0) })))
         case "choice":
             return AnyView(Picker("", selection: text) {
                 if field.defaultHint == nil || !(field.choices ?? []).contains(field.defaultHint ?? "") {
@@ -50,15 +49,15 @@ struct VisualValue: View {
                 if !value.text.isEmpty, !["tcp", "udp"].contains(value.text) { Text(optionLabel(value.text)).tag(value.text) }
             }.labelsHidden())
         case "secret": return AnyView(SecretField(field.title, text: text))
-        case "list": return AnyView(ValueList(field: field, value: $value, compact: compact))
-        case "map": return AnyView(ValueMap(field: field, value: $value, compact: compact))
+        case "list": return AnyView(ValueList(field: field, value: $value))
+        case "map": return AnyView(ValueMap(field: field, value: $value))
         case "object":
             if field.children == nil { return AnyView(GenericValueEditor(value: $value)) }
             return AnyView(VStack(alignment: .leading) {
                 ForEach(field.children ?? []) { child in
                     VisualField(field: child, value: Binding(get: { typedPath(child.path, in: value.object) }, set: {
                         var object = value.object; setTypedPath(child.path, value: $0, in: &object); value = .object(object)
-                    }), compact: compact)
+                    }))
                 }
             })
         default: return AnyView(TextField(field.defaultHint ?? "", text: text).textFieldStyle(.roundedBorder))

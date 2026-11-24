@@ -20,7 +20,6 @@ private final class MapEditorState: ObservableObject {
 struct ValueMap: View {
     let field: EditorField
     @Binding var value: ConfigValue
-    var compact = false
     @StateObject private var state = MapEditorState()
     @FocusState private var focusedName: UUID?
     var isHeader: Bool { ["header", "headers"].contains(field.path.components(separatedBy: ".").last ?? "") }
@@ -68,7 +67,6 @@ struct ValueMap: View {
                                 get: { state.entries.indices.contains(index) ? state.entries[index].value : .array([]) },
                                 set: { if state.entries.indices.contains(index) { state.entries[index].value = $0 } }
                             ),
-                            compact: compact,
                             addTitle: "添加值"
                         )
                     } else {
@@ -77,8 +75,7 @@ struct ValueMap: View {
                             value: Binding(
                                 get: { state.entries.indices.contains(index) ? state.entries[index].value : emptyValue(item) },
                                 set: { if state.entries.indices.contains(index) { state.entries[index].value = $0 } }
-                            ),
-                            compact: compact
+                            )
                         )
                     }
                     if supportsList && !isArray(entry.value) {
@@ -108,7 +105,6 @@ struct ValueMap: View {
     func isArray(_ value: ConfigValue) -> Bool {
         if case .array = value { return true }; return false
     }
-    func normalized(_ name: String) -> String { name }
     func validation(_ entry: MapEntry) -> String? {
         mapEntryError(entry, entries: state.entries, isHeader: isHeader)
     }
@@ -118,7 +114,7 @@ struct ValueMap: View {
     }
     func publish() {
         guard !state.entries.contains(where: { validation($0) != nil }) else { return }
-        let updated = ConfigValue.object(Dictionary(uniqueKeysWithValues: state.entries.map { (normalized($0.name), $0.value) }))
+        let updated = ConfigValue.object(Dictionary(uniqueKeysWithValues: state.entries.map { ($0.name, $0.value) }))
         guard updated != value else { return }
         state.published = updated
         value = updated
@@ -126,14 +122,13 @@ struct ValueMap: View {
 }
 
 func mapEntryError(_ entry: MapEntry, entries: [MapEntry], isHeader: Bool) -> String? {
-        func normalized(_ name: String) -> String { name }
-        let name = normalized(entry.name)
-        if name.isEmpty { return isHeader ? "请输入请求头名称" : "请输入键名" }
-        if isHeader && !name.utf8.allSatisfy({ byte in
-            (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte) || "!#$%&'*+-.^_`|~".utf8.contains(byte)
-        }) { return "请求头名称只能包含英文字母、数字及允许的符号，不能包含空格或冒号" }
-        if entries.contains(where: { other in
-            other.id != entry.id && (isHeader ? normalized(other.name).lowercased() == name.lowercased() : normalized(other.name) == name)
-        }) { return isHeader ? "请求头名称重复（不区分大小写）" : "键名重复" }
-        return nil
-    }
+    let name = entry.name
+    if name.isEmpty { return isHeader ? "请输入请求头名称" : "请输入键名" }
+    if isHeader && !name.utf8.allSatisfy({ byte in
+        (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte) || "!#$%&'*+-.^_`|~".utf8.contains(byte)
+    }) { return "请求头名称只能包含英文字母、数字及允许的符号，不能包含空格或冒号" }
+    if entries.contains(where: { other in
+        other.id != entry.id && (isHeader ? other.name.lowercased() == name.lowercased() : other.name == name)
+    }) { return isHeader ? "请求头名称重复（不区分大小写）" : "键名重复" }
+    return nil
+}

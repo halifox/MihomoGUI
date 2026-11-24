@@ -294,7 +294,7 @@ struct NativeFieldsView: View {
                         var object = value.object
                         setTypedPath(original.path, value: $0, in: &object)
                         value = .object(object)
-                    }), compact: true, labelWidth: editorLabelWidth, inputEnabled: original.unavailableReason == nil)
+                    }), labelWidth: editorLabelWidth, inputEnabled: original.unavailableReason == nil)
                         .padding(.leading, CGFloat(depth) * nestedFieldIndent)
                         .environment(\.formHelpDocument, original.document ?? "general.md")
                 }
@@ -617,7 +617,7 @@ struct GenericValueEditor: View {
                 }
                 Button("添加值") { value = .array(value.array + [.string("")]) }
             })
-        default: return AnyView(VisualValue(field: EditorField("value", kind: kind), value: $value, compact: true))
+        default: return AnyView(VisualValue(field: EditorField("value", kind: kind), value: $value))
         }
     }
 }

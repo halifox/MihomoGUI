@@ -253,7 +253,6 @@ struct NativeCollectionEditorSheet: View {
                 get: { fields.value[edited.path] },
                 set: { fields.value[edited.path] = $0 }
             ),
-            compact: true,
             labelWidth: editorLabelWidth
         )
         if edited.path == "path", type.value == "file" {
