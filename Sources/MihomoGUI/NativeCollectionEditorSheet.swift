@@ -14,6 +14,7 @@ struct NativeCollectionEditorSheet: View {
     let onCancel: () -> Void
     let onSave: (_ name: String?, _ object: ConfigValue) -> Void
 
+    @EnvironmentObject private var model: MihomoGUIModel
     @Environment(\.configurationSuggestions) private var suggestions
     @StateObject private var name = ViewState("")
     @StateObject private var type = ViewState("ss")
@@ -77,7 +78,11 @@ struct NativeCollectionEditorSheet: View {
         return raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     private var canSave: Bool {
-        !trimmedName.isEmpty && !existingNames.contains(trimmedName) && !invalidMap.value
+        guard !trimmedName.isEmpty, !existingNames.contains(trimmedName), !invalidMap.value else { return false }
+        guard kind == .proxyGroups else { return true }
+        let uses = fields.value["use"]?.array.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } == true
+        let includeAll = fields.value["include-all-providers"] == .boolean(true) || fields.value["include-all-proxies"] == .boolean(true)
+        return uses || includeAll || targets.value.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     init(kind: Kind, existingNames: Set<String>,
@@ -115,7 +120,7 @@ struct NativeCollectionEditorSheet: View {
                 initial[field.path] = emptyValue(field)
             }
         case .proxyGroups:
-            _targets = StateObject(wrappedValue: ViewState(["DIRECT"]))
+            _targets = StateObject(wrappedValue: ViewState([String]()))
         case .proxyProviders:
             initial = ["interval": .integer(86400)]
         case .ruleProviders:
@@ -173,7 +178,7 @@ struct NativeCollectionEditorSheet: View {
             }
             formRow("type *", labelWidth: editorLabelWidth) {
                 Picker("类型", selection: type.binding) {
-                    ForEach(["select", "url-test", "fallback", "load-balance"], id: \.self) {
+                    ForEach(["select", "url-test", "fallback", "load-balance", "relay"], id: \.self) {
                         Text(optionLabel($0)).tag($0)
                     }
                 }.labelsHidden()
@@ -256,12 +261,29 @@ struct NativeCollectionEditorSheet: View {
                 let panel = NSOpenPanel()
                 panel.canChooseDirectories = false
                 if panel.runModal() == .OK, let url = panel.url {
+                    guard let relative = relativeConfigPath(url) else {
+                        error.value = "本地文件须放在配置文件所在目录内，并使用相对路径"
+                        return
+                    }
                     var next = fields.value
-                    next["path"] = .string(url.path)
+                    next["path"] = .string(relative)
                     fields.value = next
+                    error.value = nil
                 }
             }
         }
+    }
+
+    private func relativeConfigPath(_ url: URL) -> String? {
+        let directory = model.fileURL.deletingLastPathComponent().standardizedFileURL
+        let file = url.standardizedFileURL
+        let prefix = directory.path.hasSuffix("/") ? directory.path : directory.path + "/"
+        guard file.path.hasPrefix(prefix) else { return nil }
+        let relative = String(file.path.dropFirst(prefix.count))
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
+        guard !relative.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              file != model.fileURL.standardizedFileURL else { return nil }
+        return relative
     }
 
     private func referenced(_ original: EditorField) -> EditorField {
@@ -310,7 +332,8 @@ struct NativeCollectionEditorSheet: View {
         case .proxyGroups:
             object["name"] = .string(trimmedName)
             object["type"] = .string(type.value)
-            object["proxies"] = .array(targets.value.map(ConfigValue.string))
+            let members = targets.value.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if !members.isEmpty { object["proxies"] = .array(members.map(ConfigValue.string)) }
             onSave(nil, .object(object))
         case .proxyProviders, .ruleProviders:
             object["type"] = .string(type.value)

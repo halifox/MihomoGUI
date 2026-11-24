@@ -6,6 +6,7 @@ func optionLabel(_ value: String) -> String {
         "url-test": "自动测速",
         "fallback": "故障转移",
         "load-balance": "负载均衡",
+        "relay": "接力",
         "http": "超文本传输",
         "file": "本地文件",
         "inline": "内嵌内容",

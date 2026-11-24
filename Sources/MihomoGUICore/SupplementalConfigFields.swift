@@ -183,7 +183,7 @@ public func listenerCommonFields() -> [EditorField] {
                     description: "入站类型。"),
         EditorField("port", kind: "integer", title: "端口", required: true, description: "监听端口。"),
         EditorField("listen", title: "监听地址", hint: "0.0.0.0", description: "监听地址，默认 0.0.0.0。"),
-        EditorField("rule", title: "子规则", description: "使用的 sub-rules 名称；未找到时回退 rules。"),
+        EditorField("rule", kind: "sub-rule", title: "子规则", description: "使用的 sub-rules 名称；未找到时回退 rules。"),
         EditorField("proxy", title: "指定代理", description: "非空时将该入站流量直接交给指定代理。"),
         EditorField("udp", kind: "boolean", title: "允许 UDP", hint: "true", description: "是否允许 UDP。"),
     ].map { field in
@@ -195,7 +195,7 @@ public func listenerCommonFields() -> [EditorField] {
 
 public func tunnelEditorFields() -> [EditorField] {
     [
-        EditorField("network", kind: "list", title: "网络类型", required: true, elementKind: "string", description: "网络类型列表，如 tcp、udp。"),
+        EditorField("network", kind: "list", title: "网络类型", required: true, elementKind: "network", description: "网络类型列表，如 tcp、udp。"),
         EditorField("address", title: "本地地址", required: true, description: "本地监听 host:port。"),
         EditorField("target", title: "目标地址", required: true, description: "目标 host:port。"),
         EditorField("proxy", title: "指定代理", description: "可选代理或代理组名称。"),

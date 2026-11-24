@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import MihomoGUICore
 
-private enum RuleKind: String, CaseIterable, Hashable {
+enum RuleKind: String, CaseIterable, Hashable {
     case domain = "DOMAIN", suffix = "DOMAIN-SUFFIX", keyword = "DOMAIN-KEYWORD"
     case wildcard = "DOMAIN-WILDCARD", domainRegex = "DOMAIN-REGEX", geosite = "GEOSITE"
     case ipCIDR = "IP-CIDR", ipCIDR6 = "IP-CIDR6", ipSuffix = "IP-SUFFIX", ipASN = "IP-ASN", geoIP = "GEOIP"
@@ -47,7 +47,7 @@ private enum RuleKind: String, CaseIterable, Hashable {
     }
 }
 
-private struct RuleCondition: Identifiable, Equatable {
+struct RuleCondition: Identifiable, Equatable {
     let id: UUID
     var kind: RuleKind
     var value: String
@@ -56,11 +56,87 @@ private struct RuleCondition: Identifiable, Equatable {
     }
 }
 
+struct EditableRule {
+    var kind: RuleKind
+    var value = ""
+    var address = ""
+    var prefix = "24"
+    var target = "DIRECT"
+    var noResolve = false
+    var sourceIP = false
+    var subTarget = ""
+    var conditions = [RuleCondition]()
+    var advancedLogic = false
+}
+
+func parseEditableRule(_ line: String) -> EditableRule? {
+    var parts = ruleComponents(line)
+    guard let rawType = parts.first, let kind = RuleKind(rawValue: rawType) else { return nil }
+    var form = EditableRule(kind: kind)
+    while let last = parts.last, last == "no-resolve" || last == "src" {
+        if last == "no-resolve" { form.noResolve = true }
+        if last == "src" { form.sourceIP = true }
+        parts.removeLast()
+    }
+    if kind == .match {
+        guard parts.count == 2, !parts[1].isEmpty else { return nil }
+        form.target = parts[1]
+        return form
+    }
+    guard parts.count >= 3 else { return nil }
+    if kind == .subRule {
+        form.subTarget = parts[parts.count - 1]
+        form.value = parts[1]
+        if let conditions = logicConditions(parts[1]), conditions.allSatisfy({ !$0.kind.isLogic && $0.kind != .match }) {
+            form.conditions = conditions
+        } else {
+            form.advancedLogic = true
+        }
+        return form.subTarget.isEmpty ? nil : form
+    }
+    form.target = parts[parts.count - 1]
+    let payload = parts[1]
+    if kind.isCIDR {
+        guard let slash = payload.lastIndex(of: "/") else { return nil }
+        form.address = String(payload[..<slash])
+        form.prefix = String(payload[payload.index(after: slash)...])
+        guard !form.address.isEmpty, Int(form.prefix) != nil else { return nil }
+    } else if kind.isLogic {
+        if let conditions = logicConditions(payload), conditions.allSatisfy({ !$0.kind.isLogic && $0.kind != .match }) {
+            form.conditions = conditions
+        } else {
+            form.advancedLogic = true
+            form.value = payload
+        }
+    } else {
+        form.value = payload
+    }
+    return form.target.isEmpty ? nil : form
+}
+
+private func logicConditions(_ payload: String) -> [RuleCondition]? {
+    guard payload.hasPrefix("("), payload.hasSuffix(")") else { return nil }
+    let inner = String(payload.dropFirst().dropLast())
+    let clauses = ruleComponents(inner)
+    guard !clauses.isEmpty, clauses.allSatisfy({ $0.hasPrefix("(") && $0.hasSuffix(")") }) else { return nil }
+    var conditions: [RuleCondition] = []
+    for clause in clauses {
+        let body = String(clause.dropFirst().dropLast())
+        let fields = ruleComponents(body)
+        guard fields.count == 2, let kind = RuleKind(rawValue: fields[0]) else { return nil }
+        conditions.append(RuleCondition(kind: kind, value: fields[1]))
+    }
+    return conditions
+}
+
 struct NativeRuleEditorSheet: View {
     let existingRules: [String]
+    var initialRule: String? = nil
+    var editing = false
     let onCancel: () -> Void
     let onSave: (_ rule: String, _ atTop: Bool) -> Void
 
+    @EnvironmentObject private var model: MihomoGUIModel
     @Environment(\.configurationSuggestions) private var suggestions
     @StateObject private var kind = ViewState(RuleKind.suffix)
     @StateObject private var value = ViewState("")
@@ -74,14 +150,37 @@ struct NativeRuleEditorSheet: View {
     @StateObject private var advancedLogic = ViewState(false)
     @StateObject private var conditions = ViewState([RuleCondition(), RuleCondition(kind: .network, value: "tcp")])
     @StateObject private var error = ViewState<String?>(nil)
+    @StateObject private var pendingProvider = ViewState("")
+    @StateObject private var pendingNode = ViewState<PendingNodeOutlet?>(nil)
+    @StateObject private var runtimeNodes = ViewState<[String: [String]]>([:])
+
+    init(existingRules: [String], initialRule: String? = nil, editing: Bool = false,
+         onCancel: @escaping () -> Void, onSave: @escaping (_ rule: String, _ atTop: Bool) -> Void) {
+        self.existingRules = existingRules
+        self.initialRule = initialRule
+        self.editing = editing
+        self.onCancel = onCancel
+        self.onSave = onSave
+        if let initialRule, let form = parseEditableRule(initialRule) {
+            _kind = StateObject(wrappedValue: ViewState(form.kind))
+            _value = StateObject(wrappedValue: ViewState(form.value))
+            _address = StateObject(wrappedValue: ViewState(form.address))
+            _prefix = StateObject(wrappedValue: ViewState(form.prefix))
+            _target = StateObject(wrappedValue: ViewState(form.target))
+            _noResolve = StateObject(wrappedValue: ViewState(form.noResolve))
+            _sourceIP = StateObject(wrappedValue: ViewState(form.sourceIP))
+            _subTarget = StateObject(wrappedValue: ViewState(form.subTarget))
+            _advancedLogic = StateObject(wrappedValue: ViewState(form.advancedLogic))
+            if !form.conditions.isEmpty { _conditions = StateObject(wrappedValue: ViewState(form.conditions)) }
+        }
+    }
 
     private var ruleProviders: [String] { suggestions["rule-provider"] ?? [] }
     private var subRules: [String] { suggestions["sub-rule"] ?? [] }
-    private var targets: [String] { suggestions["target"] ?? ["DIRECT", "REJECT", "REJECT-DROP"] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("添加路由规则").font(.title2.bold())
+            Text(editing ? "编辑路由规则" : "添加路由规则").font(.title2.bold())
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     formRow("type *", help: documentedHelp(document: "rules/index.md", key: kind.value.rawValue) ?? "选择路由规则类型。", labelWidth: editorLabelWidth) {
@@ -112,11 +211,13 @@ struct NativeRuleEditorSheet: View {
                             targetField
                         }
                     }
-                    Toggle("插入列表顶部（优先匹配）", isOn: atTop.binding)
-                    Text(atTop.value
-                         ? "插入第 1 条，优先于现有规则。"
-                         : "追加至第 \(existingRules.count + 1) 条。前置规则可能优先命中。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if !editing {
+                        Toggle("插入列表顶部（优先匹配）", isOn: atTop.binding)
+                        Text(atTop.value
+                             ? "插入第 1 条，优先于现有规则。"
+                             : "追加至第 \(existingRules.count + 1) 条。前置规则可能优先命中。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     if let preview = try? makeRuleLine() {
                         GroupBox("规则预览") {
                             VStack(alignment: .leading, spacing: 6) {
@@ -143,6 +244,7 @@ struct NativeRuleEditorSheet: View {
         .padding(16)
         .frame(width: editorSheetWidth, height: editorSheetHeight)
         .environment(\.formHelpDocument, "rules/index.md")
+        .task { await loadRuntimeNodes() }
         .onChange(of: kind.value) { changed in
             if changed == .network { value.value = "tcp" }
             if changed == .ipCIDR6 { prefix.value = "64"; address.value = "" }
@@ -256,24 +358,185 @@ struct NativeRuleEditorSheet: View {
         }
     }
 
+    private var builtinTargets: [String] { ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"] }
+    private var inlineProxies: [String] { suggestions["proxy-name"] ?? [] }
+    private struct RuleGroupChoice: Identifiable {
+        var name: String
+        var uses: [String]
+        var includeAll: Bool
+        var members: [String]
+        var id: String { name }
+    }
+    private struct NodeMenuChoice: Identifiable {
+        var name: String
+        var provider: String?
+        var id: String { (provider ?? "") + "\n" + name }
+    }
+    private var proxyGroups: [RuleGroupChoice] {
+        (model.configuration["proxy-groups"]?.array ?? []).compactMap { item in
+            let name = item.object["name"]?.text ?? ""
+            guard !name.isEmpty else { return nil }
+            let uses = item.object["use"]?.array.map(\.text).filter { !$0.isEmpty } ?? []
+            let members = item.object["proxies"]?.array.map(\.text).filter { !$0.isEmpty } ?? []
+            return RuleGroupChoice(name: name, uses: uses, includeAll: item.object["include-all-providers"] == .boolean(true), members: members)
+        }
+    }
+    private var unreferencedProviders: [String] {
+        guard !proxyGroups.contains(where: \.includeAll) else { return [] }
+        let used = Set(proxyGroups.flatMap(\.uses))
+        return (suggestions["provider"] ?? []).filter { !used.contains($0) }
+    }
+
     private var targetField: some View {
         HStack {
             TextField("出口", text: target.binding).textFieldStyle(.roundedBorder)
+                .onChange(of: target.value) { newValue in
+                    if !pendingProvider.value.isEmpty, newValue != model.availableGroupName(using: pendingProvider.value) {
+                        pendingProvider.value = ""
+                    }
+                    if let pending = pendingNode.value, newValue != model.availableNodeOutletName(provider: pending.provider, node: pending.node) {
+                        pendingNode.value = nil
+                    }
+                }
             Menu {
-                ForEach(targets, id: \.self) { name in
-                    Button(optionLabel(name)) { target.value = name }
+                Section("内置出口") {
+                    ForEach(builtinTargets, id: \.self) { name in
+                        Button(optionLabel(name)) { chooseOutlet(name) }
+                    }
+                }
+                if !proxyGroups.isEmpty {
+                    Section("代理组") {
+                        ForEach(proxyGroups) { group in
+                            Menu(groupMenuTitle(group)) {
+                                Button("整个组") { chooseOutlet(group.name) }
+                                ForEach(nodeChoices(group)) { choice in
+                                    Button(choice.name) { choose(choice) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !inlineProxies.isEmpty {
+                    Section("手写代理") {
+                        ForEach(inlineProxies, id: \.self) { name in
+                            Button(name) { chooseOutlet(name) }
+                        }
+                    }
+                }
+                if !unreferencedProviders.isEmpty {
+                    Section("未引用的集合") {
+                        ForEach(unreferencedProviders, id: \.self) { provider in
+                            Button("用「\(provider)」作为出口") {
+                                pendingProvider.value = provider
+                                target.value = model.availableGroupName(using: provider)
+                            }
+                        }
+                    }
                 }
             } label: { Image(systemName: "chevron.down") }
-            .menuStyle(.borderlessButton).fixedSize().help("从配置中选择，或直接输入原生名称")
+            .menuStyle(.borderlessButton).fixedSize().help("选择整个代理组，或组里的一个节点。订阅节点会写入只包含该节点的代理组。")
         }
+    }
+
+    private func nodeChoices(_ group: RuleGroupChoice) -> [NodeMenuChoice] {
+        let known = Set(suggestions["target"] ?? [])
+        var choices: [NodeMenuChoice] = []
+        var seen = Set<String>()
+        func append(_ name: String, provider: String?) {
+            guard !name.isEmpty, name != group.name, seen.insert(name).inserted else { return }
+            choices.append(NodeMenuChoice(name: name, provider: known.contains(name) ? nil : provider))
+        }
+        let providers = group.includeAll ? (suggestions["provider"] ?? []) : group.uses
+        for name in group.members {
+            if known.contains(name) { append(name, provider: nil) }
+            else if providers.count == 1 { append(name, provider: providers[0]) }
+            else if let provider = providers.first(where: { runtimeNodes.value[$0]?.contains(name) == true }) { append(name, provider: provider) }
+        }
+        for provider in providers {
+            for name in runtimeNodes.value[provider] ?? [] { append(name, provider: provider) }
+        }
+        return choices
+    }
+
+    private func chooseOutlet(_ name: String) {
+        pendingProvider.value = ""
+        pendingNode.value = nil
+        target.value = name
+    }
+
+    private func choose(_ choice: NodeMenuChoice) {
+        guard let provider = choice.provider else { chooseOutlet(choice.name); return }
+        pendingProvider.value = ""
+        pendingNode.value = PendingNodeOutlet(provider: provider, node: choice.name)
+        target.value = model.availableNodeOutletName(provider: provider, node: choice.name)
+    }
+
+    private func loadRuntimeNodes() async {
+        guard let endpoint = try? model.currentRuntimeEndpoint() else { return }
+        do {
+            let data = try await runtimeSend(runtimeRequest(endpoint, method: "GET", path: ["providers", "proxies"]))
+            let index = try runtimeProviderDelayIndex(data, listedProxies: [])
+            var nodes: [String: [String]] = [:]
+            for list in index.lists { nodes[list.name] = list.members }
+            runtimeNodes.value = nodes
+        } catch {
+            runtimeNodes.value = [:]
+        }
+    }
+
+    private func groupMenuTitle(_ group: RuleGroupChoice) -> String {
+        if group.includeAll { return group.name + "（全部集合）" }
+        if group.uses.isEmpty { return group.name }
+        return group.name + "（" + group.uses.joined(separator: "、") + "）"
     }
 
     @ViewBuilder private func matchValueField(kind: RuleKind, value: Binding<String>) -> some View {
         if kind == .geosite || kind == .geoIP || kind == .sourceGeoIP {
             GeoMatchInput(value: value, options: kind == .geosite ? geoSiteOptions : geoIPOptions, isGeoIP: kind != .geosite)
                 .frame(height: 24)
+        } else if kind == .network {
+            Picker("网络协议", selection: value) {
+                Text(optionLabel("tcp")).tag("tcp")
+                Text(optionLabel("udp")).tag("udp")
+                if !value.wrappedValue.isEmpty, !["tcp", "udp"].contains(value.wrappedValue) {
+                    Text(value.wrappedValue).tag(value.wrappedValue)
+                }
+            }.labelsHidden()
+        } else if kind == .ruleSet {
+            Picker("集合名称", selection: value) {
+                Text("空（Empty）").tag("")
+                ForEach(ruleProviders, id: \.self) { Text($0).tag($0) }
+                if !value.wrappedValue.isEmpty, !ruleProviders.contains(value.wrappedValue) {
+                    Text(value.wrappedValue).tag(value.wrappedValue)
+                }
+            }.labelsHidden()
+        } else if kind == .inboundName || kind == .rematchName {
+            suggestionField(value, options: suggestions["listener"] ?? [], placeholder: "入站名称")
+        } else if kind == .inboundType {
+            suggestionField(value, options: inboundTypeNames, placeholder: "入站类型")
+        } else if kind == .processPath {
+            HStack {
+                TextField(kind.hint, text: value)
+                Button("选择应用可执行文件") {
+                    if let path = chooseApplicationPath() { value.wrappedValue = path }
+                }
+            }
         } else {
             TextField("", text: value)
+        }
+    }
+
+    private func suggestionField(_ value: Binding<String>, options: [String], placeholder: String) -> some View {
+        HStack {
+            TextField(placeholder, text: value).textFieldStyle(.roundedBorder)
+            Menu {
+                ForEach(options, id: \.self) { name in
+                    Button(name) { value.wrappedValue = name }
+                }
+            } label: { Image(systemName: "chevron.down") }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(options.isEmpty)
         }
     }
 
@@ -374,8 +637,14 @@ struct NativeRuleEditorSheet: View {
 
     private func save() {
         do {
+            if !pendingProvider.value.isEmpty, target.value == model.availableGroupName(using: pendingProvider.value) {
+                target.value = model.ensureSelectorGroup(using: pendingProvider.value)
+            }
+            if let pending = pendingNode.value, target.value == model.availableNodeOutletName(provider: pending.provider, node: pending.node) {
+                target.value = model.ensureNodeOutlet(provider: pending.provider, node: pending.node)
+            }
             let line = try makeRuleLine()
-            onSave(line, atTop.value)
+            onSave(line, editing ? false : atTop.value)
         } catch {
             self.error.value = error.localizedDescription
         }
@@ -403,6 +672,13 @@ private func validRuleCIDR(_ value: String) -> Bool {
     if inet_pton(AF_INET6, String(parts[0]), &v6) == 1 { return (0...128).contains(prefix) }
     return false
 }
+
+private struct PendingNodeOutlet: Equatable {
+    var provider: String
+    var node: String
+}
+
+private let inboundTypeNames = ["socks", "http", "mixed", "redir", "tproxy", "tunnel", "tun", "shadowsocks", "vmess", "vless", "trojan", "tuic", "hysteria2", "anytls", "mieru"]
 
 private func chooseApplicationPath() -> String? {
     let panel = NSOpenPanel()

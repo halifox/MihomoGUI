@@ -44,12 +44,99 @@ final class MihomoGUIModel: ObservableObject {
     var modified: Bool { loaded && Data(yamlText.utf8) != savedData }
     var corePath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mihomo").path }
     var suggestions: [String: [String]] {
-        let proxies = (configuration["proxies"]?.array ?? []).compactMap { $0.object["name"]?.text }
-        let groups = (configuration["proxy-groups"]?.array ?? []).compactMap { $0.object["name"]?.text }
+        let proxies = (configuration["proxies"]?.array ?? []).compactMap { $0.object["name"]?.text }.filter { !$0.isEmpty }
+        let groups = (configuration["proxy-groups"]?.array ?? []).compactMap { $0.object["name"]?.text }.filter { !$0.isEmpty }
+        let listeners = (configuration["listeners"]?.array ?? []).compactMap { $0.object["name"]?.text }.filter { !$0.isEmpty }
         return ["target": Array(Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"] + proxies + groups)).sorted(),
+                "proxy-name": proxies.sorted(),
+                "group-name": groups.sorted(),
                 "provider": (configuration["proxy-providers"]?.object.keys.map { $0 } ?? []).sorted(),
                 "rule-provider": (configuration["rule-providers"]?.object.keys.map { $0 } ?? []).sorted(),
-                "sub-rule": (configuration["sub-rules"]?.object.keys.map { $0 } ?? []).sorted()]
+                "sub-rule": (configuration["sub-rules"]?.object.keys.map { $0 } ?? []).sorted(),
+                "listener": listeners.sorted()]
+    }
+
+    func availableGroupName(using provider: String) -> String {
+        let groups = configuration["proxy-groups"]?.array ?? []
+        return proposedSelectorGroupName(provider: provider, groups: groups, reserved: Set(suggestions["target"] ?? []))
+    }
+
+    func availableNodeOutletName(provider: String, node: String) -> String {
+        let groups = configuration["proxy-groups"]?.array ?? []
+        return proposedNodeOutletName(node: node, provider: provider, groups: groups, reserved: Set(suggestions["target"] ?? []))
+    }
+
+    func ensureNodeOutlet(provider: String, node: String) -> String {
+        let groups = configuration["proxy-groups"]?.array ?? []
+        let reserved = Set(suggestions["target"] ?? [])
+        let name = proposedNodeOutletName(node: node, provider: provider, groups: groups, reserved: reserved)
+        let pattern = nodeOutletFilter(node)
+        if groups.contains(where: { $0.object["name"]?.text == name && $0.object["filter"]?.text == pattern }) {
+            return name
+        }
+        var updated = configuration
+        var rows = groups
+        rows.append(.object([
+            "name": .string(name),
+            "type": .string("select"),
+            "use": .array([.string(provider)]),
+            "filter": .string(pattern)
+        ]))
+        updated["proxy-groups"] = .array(rows)
+        replaceConfiguration(updated)
+        return name
+    }
+
+    func ensureSelectorGroup(using provider: String) -> String {
+        let groups = configuration["proxy-groups"]?.array ?? []
+        let reserved = Set(suggestions["target"] ?? [])
+        if let existing = groupUsing(provider, groups: groups) { return existing }
+        let name = proposedSelectorGroupName(provider: provider, groups: groups, reserved: reserved)
+        var updated = configuration
+        var rows = groups
+        rows.append(.object([
+            "name": .string(name),
+            "type": .string("select"),
+            "use": .array([.string(provider)])
+        ]))
+        updated["proxy-groups"] = .array(rows)
+        replaceConfiguration(updated)
+        return name
+    }
+
+    func updateListener(at index: Int, to newValue: ConfigValue) {
+        var updated = configuration
+        var rows = updated["listeners"]?.array ?? []
+        guard rows.indices.contains(index) else { return }
+        let oldName = rows[index].object["name"]?.text ?? ""
+        let newName = newValue.object["name"]?.text ?? ""
+        var stored = newValue
+        if !oldName.isEmpty, !newName.isEmpty, oldName != newName,
+           rows.enumerated().contains(where: { $0.offset != index && $0.element.object["name"]?.text == newName }) {
+            var object = newValue.object
+            object["name"] = .string(oldName)
+            stored = .object(object)
+        }
+        rows[index] = stored
+        updated["listeners"] = .array(rows)
+        let appliedName = stored.object["name"]?.text ?? ""
+        if !oldName.isEmpty, !appliedName.isEmpty, oldName != appliedName {
+            rewriteConfigReferences(&updated, from: oldName, to: appliedName, kind: .listener)
+        }
+        replaceConfiguration(updated)
+    }
+
+    func renameSubRule(from old: String, to new: String) -> Bool {
+        let name = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !old.isEmpty, !name.isEmpty else { return false }
+        var updated = configuration
+        guard var object = updated["sub-rules"]?.object, object[name] == nil || name == old else { return false }
+        guard let value = object.removeValue(forKey: old) else { return false }
+        object[name] = value
+        updated["sub-rules"] = .object(object)
+        if name != old { rewriteConfigReferences(&updated, from: old, to: name, kind: .subRule) }
+        replaceConfiguration(updated)
+        return true
     }
 
     init(fileURL: URL? = nil) {

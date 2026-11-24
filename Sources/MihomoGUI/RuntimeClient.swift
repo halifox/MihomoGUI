@@ -56,6 +56,20 @@ struct RuntimeGroup: Identifiable {
 struct RuntimeProxySnapshot {
     var groups: [RuntimeGroup]
     var delays: [String: String]
+    var names: Set<String>
+}
+
+struct RuntimeProviderList: Identifiable {
+    var name: String
+    var vehicle: String
+    var members: [String]
+    var id: String { name }
+}
+
+struct RuntimeProviderIndex {
+    var owner: [String: String]
+    var delays: [String: String]
+    var lists: [RuntimeProviderList]
 }
 
 // Query value for one delay call. This is mihomo's documented probe and is not written into the configuration.
@@ -244,14 +258,34 @@ func runtimeConnections(_ data: Data) throws -> RuntimeConnectionSnapshot {
     return RuntimeConnectionSnapshot(uploadTotal: jsonInt(object["uploadTotal"]) ?? 0, downloadTotal: jsonInt(object["downloadTotal"]) ?? 0, rows: rows, truncated: truncated)
 }
 
+func runtimeDelayPath(proxy: String, provider: String?) -> [String] {
+    if let provider, !provider.isEmpty {
+        return ["providers", "proxies", provider, proxy, "healthcheck"]
+    }
+    return ["proxies", proxy, "delay"]
+}
+
+func runtimeDelayFailure(_ status: Int) -> (label: String, message: String) {
+    switch status {
+    case 408, 504:
+        return ("超时", "延迟测试超时")
+    case 503:
+        return ("失败", "延迟测试失败")
+    default:
+        return ("失败", "控制接口请求失败（\(status)）")
+    }
+}
+
 func runtimeProxySnapshot(_ data: Data) throws -> RuntimeProxySnapshot {
     let object = try jsonObject(data)
     guard let proxies = object["proxies"] as? [String: Any] else { throw MihomoGUIError("内核返回了无法识别的数据") }
     var groups: [RuntimeGroup] = []
     var delays: [String: String] = [:]
+    var names = Set<String>()
     for (name, value) in proxies {
+        if runtimeToken(name) { names.insert(name) }
         guard let item = value as? [String: Any] else { continue }
-        if let delay = lastDelay(item) { delays[name] = "\(delay) ms" }
+        if let delay = lastDelay(item), delay > 0 { delays[name] = "\(delay) ms" }
         guard var members = stringArray(item["all"]) else { continue }
         var seen = Set<String>()
         members = members.filter { seen.insert($0).inserted }
@@ -268,7 +302,45 @@ func runtimeProxySnapshot(_ data: Data) throws -> RuntimeProxySnapshot {
         if right.name == "GLOBAL" { return false }
         return left.name.localizedStandardCompare(right.name) == .orderedAscending
     }
-    return RuntimeProxySnapshot(groups: groups, delays: delays)
+    return RuntimeProxySnapshot(groups: groups, delays: delays, names: names)
+}
+
+// Provider members stay out of /proxies. Delay tests for those names use the provider route.
+func runtimeProviderDelayIndex(_ data: Data, listedProxies: Set<String>) throws -> RuntimeProviderIndex {
+    let object = try jsonObject(data)
+    guard let providers = object["providers"] as? [String: Any] else { throw MihomoGUIError("内核返回了无法识别的数据") }
+    var owner: [String: String] = [:]
+    var delays: [String: String] = [:]
+    var lists: [RuntimeProviderList] = []
+    for name in providers.keys.sorted() {
+        guard let item = providers[name] as? [String: Any] else { continue }
+        let providerName = item["name"] as? String ?? name
+        guard runtimeToken(providerName), providerName != "default" else { continue }
+        let vehicle = item["vehicleType"] as? String ?? ""
+        if vehicle.caseInsensitiveCompare("Compatible") == .orderedSame { continue }
+        var members: [String] = []
+        var seen = Set<String>()
+        for value in item["proxies"] as? [Any] ?? [] {
+            guard let proxy = value as? [String: Any], let proxyName = proxy["name"] as? String,
+                  runtimeToken(proxyName), seen.insert(proxyName).inserted else { continue }
+            members.append(proxyName)
+            guard !listedProxies.contains(proxyName), owner[proxyName] == nil else { continue }
+            owner[proxyName] = providerName
+            if let delay = lastDelay(proxy), delay > 0 { delays[proxyName] = "\(delay) ms" }
+        }
+        lists.append(RuntimeProviderList(name: providerName, vehicle: vehicle, members: members))
+    }
+    return RuntimeProviderIndex(owner: owner, delays: delays, lists: lists)
+}
+
+func runtimeProviderLabel(_ vehicle: String) -> String {
+    switch vehicle.lowercased() {
+    case "http": return "订阅"
+    case "file": return "文件"
+    case "inline": return "内联"
+    case "": return "代理集合"
+    default: return vehicle
+    }
 }
 
 func runtimeGroupLabel(_ type: String) -> String {
@@ -323,6 +395,10 @@ private func stringArray(_ value: Any?) -> [String]? {
 private func lastDelay(_ item: [String: Any]) -> Int? {
     guard let history = item["history"] as? [Any], let last = history.last as? [String: Any] else { return nil }
     return jsonInt(last["delay"])
+}
+
+private func runtimeToken(_ value: String) -> Bool {
+    !value.isEmpty && value.count <= 2048 && !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
 }
 
 private func runtimeClip(_ value: String, limit: Int = 200) -> String {

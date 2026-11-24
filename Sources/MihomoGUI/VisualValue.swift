@@ -43,6 +43,12 @@ struct VisualValue: View {
                 } label: { Image(systemName: "chevron.down") }
                     .menuStyle(.borderlessButton).fixedSize().help("从配置中选择，或直接输入原生名称")
             })
+        case "network":
+            return AnyView(Picker("", selection: text) {
+                Text(optionLabel("tcp")).tag("tcp")
+                Text(optionLabel("udp")).tag("udp")
+                if !value.text.isEmpty, !["tcp", "udp"].contains(value.text) { Text(optionLabel(value.text)).tag(value.text) }
+            }.labelsHidden())
         case "secret": return AnyView(SecretField(field.title, text: text))
         case "list": return AnyView(ValueList(field: field, value: $value, compact: compact))
         case "map": return AnyView(ValueMap(field: field, value: $value, compact: compact))
