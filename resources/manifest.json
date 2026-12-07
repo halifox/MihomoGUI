@@ -10,33 +10,33 @@
   "geodata/Country.mmdb": {
     "repository": "MetaCubeX/meta-rules-dat",
     "tag": "latest",
-    "asset_id": 753124332,
+    "asset_id": 843735000,
     "name": "country.mmdb",
     "url": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
-    "sha256": "bbedba6ef8584c484e35acdee4153ecf4bc9aa5e22b25d3982870ec1e780f681"
+    "sha256": "4d6e48b9e08fc4e7c5caa7dcda5f12d56648e515dcfc9303954b27c28963dfd9"
   },
   "geodata/geoip.dat": {
     "repository": "MetaCubeX/meta-rules-dat",
     "tag": "latest",
-    "asset_id": 753124375,
+    "asset_id": 843735084,
     "name": "geoip.dat",
     "url": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
-    "sha256": "304ac8a1cbcc8166e4f5a4f32955e4d0fb77a1bd713583e371b30ee27f3659d8"
+    "sha256": "00e3003d790c8e28cc5a177d296226dc0f630c296382abd00e6222064ecdc5a0"
   },
   "geodata/geosite.dat": {
     "repository": "MetaCubeX/meta-rules-dat",
     "tag": "latest",
-    "asset_id": 753124448,
+    "asset_id": 843735210,
     "name": "geosite.dat",
     "url": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
-    "sha256": "03996897044b01466b85c6f109f47b9d10405b80aa02aaca56e1624be7257d2a"
+    "sha256": "f402a9bbbb6de7a1dc3db1fd60f3b78f5f15e974f1d64085ff9e88ac93b98a68"
   },
   "geodata/ASN.mmdb": {
     "repository": "xishang0128/geoip",
     "tag": "latest",
-    "asset_id": 738098824,
+    "asset_id": 829395485,
     "name": "GeoLite2-ASN.mmdb",
     "url": "https://github.com/xishang0128/geoip/releases/download/latest/GeoLite2-ASN.mmdb",
-    "sha256": "3dceeef0f161aee0b48a3e71dd538798f5d95e9f4c2e0bc35f1c62874e22a4d5"
+    "sha256": "e9322ef4050acd60bb430bda847d0cf7141140a1591c3ae00a5463ad34f5b29a"
   }
 }
