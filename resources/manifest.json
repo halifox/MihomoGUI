@@ -1,42 +1,42 @@
 {
   "core/arm64/mihomo": {
     "repository": "MetaCubeX/mihomo",
-    "tag": "v1.19.34",
-    "asset_id": 734505029,
-    "name": "mihomo-darwin-arm64-v1.19.34.gz",
-    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-darwin-arm64-v1.19.34.gz",
-    "sha256": "1a7a20eca63fbbaec90137717465bfde488d0db2a3a79b8fadebf9b2545b6e4c"
+    "tag": "v1.19.35",
+    "asset_id": 869492457,
+    "name": "mihomo-darwin-arm64-v1.19.35.gz",
+    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-darwin-arm64-v1.19.35.gz",
+    "sha256": "82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7"
   },
   "geodata/Country.mmdb": {
     "repository": "MetaCubeX/meta-rules-dat",
     "tag": "latest",
-    "asset_id": 753124332,
+    "asset_id": 913396701,
     "name": "country.mmdb",
     "url": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
-    "sha256": "bbedba6ef8584c484e35acdee4153ecf4bc9aa5e22b25d3982870ec1e780f681"
+    "sha256": "5f1f154a7e42033876932006ecec6439569d021de000c7e00a6d32a7b7514cd9"
   },
   "geodata/geoip.dat": {
     "repository": "MetaCubeX/meta-rules-dat",
     "tag": "latest",
-    "asset_id": 753124375,
+    "asset_id": 913396783,
     "name": "geoip.dat",
     "url": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
-    "sha256": "304ac8a1cbcc8166e4f5a4f32955e4d0fb77a1bd713583e371b30ee27f3659d8"
+    "sha256": "ccffaf79d3d76e0474ebdf5c9abc33cd6912f68a22898abddf32c8c063f0eeef"
   },
   "geodata/geosite.dat": {
     "repository": "MetaCubeX/meta-rules-dat",
     "tag": "latest",
-    "asset_id": 753124448,
+    "asset_id": 913396897,
     "name": "geosite.dat",
     "url": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
-    "sha256": "03996897044b01466b85c6f109f47b9d10405b80aa02aaca56e1624be7257d2a"
+    "sha256": "2b349a80639f4bff8c31b8fe485d8149343c169028beaeded16599f2585fbce4"
   },
   "geodata/ASN.mmdb": {
     "repository": "xishang0128/geoip",
     "tag": "latest",
-    "asset_id": 738098824,
+    "asset_id": 893851113,
     "name": "GeoLite2-ASN.mmdb",
     "url": "https://github.com/xishang0128/geoip/releases/download/latest/GeoLite2-ASN.mmdb",
-    "sha256": "3dceeef0f161aee0b48a3e71dd538798f5d95e9f4c2e0bc35f1c62874e22a4d5"
+    "sha256": "f539e23a2dfedeecfafe85b188fe22e647352dd3760f469d709f3ce2e7f2ea8e"
   }
 }
